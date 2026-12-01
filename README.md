@@ -93,6 +93,7 @@
 - **PC + H5**：`/comic/<slug>/chapter/<id>` 与 `/h5/comicContent/<slug>/<id>` 两套路径都支持
 
 ---
+
 ## 安装
 
 1. 浏览器安装 [Tampermonkey](https://www.tampermonkey.net/)（或 Violentmonkey）
