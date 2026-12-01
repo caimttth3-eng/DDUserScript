@@ -79,7 +79,7 @@
 - **文件**：[copy-manga-progress.user.js](./copy-manga-progress.user.js)
 - **站点**：拷贝漫画（copymanga / mangacopy / 2026copy / copy20 等镜像）
 - **最新版本**：1.4.1
-- **Greasy Fork**：待发布
+- **Greasy Fork**：https://greasyfork.org/zh-CN/scripts/608498
 - **Release**：https://github.com/caimttth3-eng/DDUserScript/releases/tag/copy-manga-progress-v1.4.1
 
 记住每部漫画上次看到第几话：阅读页自动记录，目录页书名旁边直接显示「上次看到 XXX」的圆角小标签，点一下就能跳回去。
