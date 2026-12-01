@@ -74,8 +74,25 @@
 
 登录凭证只存本机 Tampermonkey 存储（GM_setValue），不上传第三方；面板里「退出登录」可随时清除。
 
----
+### 4. 拷贝漫画阅读进度记忆
 
+- **文件**：[copy-manga-progress.user.js](./copy-manga-progress.user.js)
+- **站点**：拷贝漫画（copymanga / mangacopy / 2026copy / copy20 等镜像）
+- **最新版本**：1.4.1
+- **Greasy Fork**：待发布
+- **Release**：https://github.com/caimttth3-eng/DDUserScript/releases/tag/copy-manga-progress-v1.4.1
+
+记住每部漫画上次看到第几话：阅读页自动记录，目录页书名旁边直接显示「上次看到 XXX」的圆角小标签，点一下就能跳回去。
+
+- **阅读即记录**：进章节页自动写入 slug → 章节 id / 完整章节名 / 话数
+- **只增不减**：正文之间只保留话数更大的记录，误点第一话不会把进度倒退；番外（无话数）按最近访问记录，可被正文覆盖
+- **目录页角标**：书名标题旁显示上次看到的章节名，左键直达、右键开菜单；没有记录时显示 ⚙ 并左键打开菜单
+- **域名白名单**：菜单「添加域名」把域名存进本地白名单，配套「匹配规则说明」讲清白名单与 @match 的区别
+- **整站备份**：导出 / 导入 JSON，合并同样走只增不减
+- **线上同步**：菜单里从站点浏览记录接口分页拉取历史再合并
+- **PC + H5**：`/comic/<slug>/chapter/<id>` 与 `/h5/comicContent/<slug>/<id>` 两套路径都支持
+
+---
 ## 安装
 
 1. 浏览器安装 [Tampermonkey](https://www.tampermonkey.net/)（或 Violentmonkey）
