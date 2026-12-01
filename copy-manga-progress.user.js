@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         拷贝漫画阅读进度记忆
-// @namespace    https://github.com/caimttth3-eng
+// @namespace    https://github.com/caimttth3-eng/DDUserScript
 // @version      1.4.1
 // @description  记住每部漫画上次看到的章节（显示完整章节名），目录页自适应圆角标签点击直达；正文只保留最大话数，番外可记录；本地存储；菜单支持添加域名、导出/导入整站进度；兼容 PC 与 H5
 // @author       caimttth3-eng
@@ -21,8 +21,6 @@
 // @license      MIT
 // @homepageURL  https://github.com/caimttth3-eng/DDUserScript
 // @supportURL   https://github.com/caimttth3-eng/DDUserScript/issues
-// @downloadURL  https://raw.githubusercontent.com/caimttth3-eng/DDUserScript/main/copy-manga-progress.user.js
-// @updateURL    https://raw.githubusercontent.com/caimttth3-eng/DDUserScript/main/copy-manga-progress.user.js
 // ==/UserScript==
 
 (function () {
