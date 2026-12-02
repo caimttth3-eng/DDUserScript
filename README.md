@@ -92,6 +92,12 @@
 - **线上同步**：菜单里从站点浏览记录接口分页拉取历史再合并
 - **PC + H5**：`/comic/<slug>/chapter/<id>` 与 `/h5/comicContent/<slug>/<id>` 两套路径都支持
 
+![详情页：书名旁的进度角标](./images/copy-manga-detail.png)
+
+![角标特写：书名旁的「第53話」](./images/copy-manga-badge.png)
+
+![右键打开的进度菜单](./images/copy-manga-menu.png)
+
 ---
 
 ## 安装
