@@ -3,8 +3,8 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.4.0
-// @description  字幕自动开启并强制翻成指定语言（劫持 timedtext 请求注入 tlang，不依赖界面操作，切集自动续翻）；评论区自动展开长评论并翻译，译文独立成块、原文变灰、本地缓存复用，中文评论自动跳过；Shorts 字幕钉在画面底部 14%，可上下拖动并记住位置；右下角悬浮按钮可切换 9 种语言或一键关掉评论翻译。同一套评论翻译逻辑也适配 TikTok 评论区
+// @version      2.4.1
+// @description  字幕自动开启并强制翻成指定语言（劫持 timedtext 请求注入 tlang，不依赖界面操作，切集自动续翻）；评论区自动展开长评论并翻译，译文独立成块、原文变灰、本地缓存复用，中文评论自动跳过；Shorts 字幕钉在画面底部 14%，可上下拖动并记住位置；右下角悬浮按钮可切换 9 种语言或一键关掉评论翻译。同一套评论翻译逻辑也适配 TikTok 评论区，并把右侧面板锁在「评论」，刷下一个视频时不会跳到「猜你喜欢」
 // @description:en  Auto-enable YouTube captions and force-translate them by injecting tlang into timedtext requests; auto-expand long comments and translate them through Google Translate with local caching; pin Shorts captions to the bottom with draggable, remembered position; floating button to switch between 9 languages or turn comment translation off. The same comment pipeline also works on TikTok
 // @author       caimttth3-eng
 // @license      MIT
@@ -48,6 +48,7 @@
     COMMENT_TARGET: 'zh-CN',
     CONCURRENCY: 2,        // 同时进行的翻译请求数
     MIN_GAP: 300,          // 两次请求最小间隔(ms)，太密会被 Google 限流
+    LOCK_COMMENT_TAB: true, // TikTok：刷下一个视频时把右侧面板锁在「评论」，不让它跳去「猜你喜欢」
     DEBUG: false
   };
 
@@ -658,6 +659,23 @@
     const sep = document.createElement('div');
     sep.className = 'ytx-sep';
     langMenu.appendChild(sep);
+    if (IS_TT) {
+      const lock = document.createElement('button');
+      lock.type = 'button';
+      lock.className = 'ytx-item';
+      lock.textContent = '锁定评论区：' + (CONFIG.LOCK_COMMENT_TAB ? '开' : '关');
+      lock.addEventListener('click', (e) => {
+        e.stopPropagation();
+        CONFIG.LOCK_COMMENT_TAB = !CONFIG.LOCK_COMMENT_TAB;
+        try { localStorage.setItem('ytx-lock-comment', CONFIG.LOCK_COMMENT_TAB ? '1' : '0'); } catch (err) { /* 忽略 */ }
+        langMenu.style.display = 'none';
+        if (CONFIG.LOCK_COMMENT_TAB && window.__ytxCommentTab) setTimeout(window.__ytxCommentTab.ensure, 120);
+      });
+      langMenu.appendChild(lock);
+      const sep2 = document.createElement('div');
+      sep2.className = 'ytx-sep';
+      langMenu.appendChild(sep2);
+    }
     const off = document.createElement('button');
     off.type = 'button';
     off.className = 'ytx-item';
@@ -705,7 +723,46 @@
     document.body.appendChild(langBtn);
   }
 
-  /* ======================= 7. Shorts 字幕位置（仅 YouTube） ======================= */
+  /* ======================= 7. TikTok 评论区锁定 ======================= */
+
+  if (IS_TT) {
+    const COMMENT_TAB_RE = /^(评论|Comments?)$/i;
+
+    function findCommentTab() {
+      const items = document.querySelectorAll('[class*="tux-tabbar-item"]');
+      for (const it of items) {
+        if (COMMENT_TAB_RE.test((it.innerText || '').trim())) return it;
+      }
+      return null;
+    }
+
+    // 评论区还在（有评论主面板或任一条评论文本）就不动，说明当前选中的就是「评论」
+    function commentPanelAlive() {
+      return !!document.querySelector('div[class*="DivCommentMain"]') ||
+        !!document.querySelector('[data-e2e="comment-level-1"]');
+    }
+
+    let lastTabKick = 0;
+    function ensureCommentTab() {
+      if (!CONFIG.LOCK_COMMENT_TAB) return;
+      const tab = findCommentTab();
+      if (!tab) return;
+      if (commentPanelAlive()) return;
+      const now = Date.now();
+      if (now - lastTabKick < 600) return;   // 避免连点把页面点乱
+      lastTabKick = now;
+      try { tab.click(); } catch (e) { return; }
+      log('把右侧面板拉回评论');
+    }
+
+    try {
+      if (localStorage.getItem('ytx-lock-comment') === '0') CONFIG.LOCK_COMMENT_TAB = false;
+    } catch (e) { /* 忽略 */ }
+
+    window.__ytxCommentTab = { ensure: ensureCommentTab };
+  }
+
+  /* ======================= 8. Shorts 字幕位置（仅 YouTube） ======================= */
 
   if (!IS_TT) {
     const CAP_POS_KEY = 'ytx-cap-bottom';
@@ -782,6 +839,10 @@
     mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
     // 评论区滚动懒加载，定时兜底扫一遍
     setInterval(scan, 1500);
+    if (IS_TT) {
+      // 刷下一个视频时 TikTok 会把右侧面板切到「猜你喜欢」，这里持续把「评论」点回来
+      setInterval(() => { if (window.__ytxCommentTab) window.__ytxCommentTab.ensure(); }, 800);
+    }
     if (!IS_TT) {
       window.__ytxShorts && window.__ytxShorts.init();
     }
