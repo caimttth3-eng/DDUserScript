@@ -3,9 +3,9 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.4.2
-// @description  字幕自动开启并强制翻成指定语言（劫持 timedtext 请求注入 tlang，不依赖界面操作，切集自动续翻）；评论区自动展开长评论并翻译，译文独立成块、原文变灰、本地缓存复用，中文评论自动跳过；Shorts 字幕钉在画面底部 14%，可上下拖动并记住位置；右下角悬浮按钮可切换 9 种语言或一键关掉评论翻译。同一套评论翻译逻辑也适配 TikTok 评论区，并把右侧面板锁在「评论」，刷下一个视频时不会跳到「猜你喜欢」
-// @description:en  Auto-enable YouTube captions and force-translate them by injecting tlang into timedtext requests; auto-expand long comments and translate them through Google Translate with local caching; pin Shorts captions to the bottom with draggable, remembered position; floating button to switch between 9 languages or turn comment translation off. The same comment pipeline also works on TikTok
+// @version      2.4.3
+// @description  打开 YouTube 自动开字幕并翻成你要的语言，评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
+// @description:en  Auto-opens YouTube captions and translates them, translates comments with the original greyed out for comparison, and lets you drag Shorts captions to a spot that isn't blocking the picture; also translates TikTok comments while keeping the side panel on Comments; a floating button switches between 9 languages or turns translation off
 // @author       caimttth3-eng
 // @license      MIT
 // @homepageURL  https://github.com/caimttth3-eng/DDUserScript
@@ -27,7 +27,7 @@
  * 字幕用的是 YouTube 翻译语言代码（BCP-47），评论走 Google 翻译的普通语言代码。
  *
  * 平台差异：YouTube 走字幕劫持 + 评论翻译 + Shorts 定位；TikTok 只跑评论翻译，
- * 选择器换成 [data-e2e="comment-level-1"]，译文插在评论内容容器内。
+ * 选择器用 [data-e2e^="comment-level-"]（含回复层级），译文插在评论内容容器内。
  *
  * Shorts 字幕位置：默认贴画面底部 14%，按住字幕上下拖动即可调位置，松手自动记住；
  * 想重置就删掉 localStorage 里的 ytx-cap-bottom。
