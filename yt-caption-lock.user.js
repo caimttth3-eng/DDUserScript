@@ -3,7 +3,7 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.4.1
+// @version      2.4.2
 // @description  字幕自动开启并强制翻成指定语言（劫持 timedtext 请求注入 tlang，不依赖界面操作，切集自动续翻）；评论区自动展开长评论并翻译，译文独立成块、原文变灰、本地缓存复用，中文评论自动跳过；Shorts 字幕钉在画面底部 14%，可上下拖动并记住位置；右下角悬浮按钮可切换 9 种语言或一键关掉评论翻译。同一套评论翻译逻辑也适配 TikTok 评论区，并把右侧面板锁在「评论」，刷下一个视频时不会跳到「猜你喜欢」
 // @description:en  Auto-enable YouTube captions and force-translate them by injecting tlang into timedtext requests; auto-expand long comments and translate them through Google Translate with local caching; pin Shorts captions to the bottom with draggable, remembered position; floating button to switch between 9 languages or turn comment translation off. The same comment pipeline also works on TikTok
 // @author       caimttth3-eng
@@ -64,7 +64,7 @@
     btnBottom: IS_TT ? 132 : 84,
     menuBottom: IS_TT ? 166 : 118,
     textSel: IS_TT
-      ? '[data-e2e="comment-level-1"]'
+      ? '[data-e2e^="comment-level-"]'
       : 'ytd-comment-view-model #content-text, ytd-comment-thread-renderer #content-text',
     moreRe: IS_TT
       ? /^(更多|展开|展开全文|See more|Read more|View more|Show more)$/i
@@ -534,6 +534,12 @@
 
   /* ======================= 5. 扫描与重扫 ======================= */
 
+  // 页面切到后台时 IntersectionObserver 不回调，按位置兜底判断
+  function inView(el) {
+    const r = el.getBoundingClientRect();
+    return r.top < window.innerHeight + 300 && r.bottom > -300;
+  }
+
   let scanTimerFn = null;
   function scheduleScan() {
     if (scanTimerFn) return;
@@ -562,9 +568,14 @@
         }
         continue;
       }
-      if (node.dataset.ytxObs) continue;
+      if (node.dataset.ytxObs) {
+        // 已经挂上观察者；页面在后台时 IO 不回调，这里按位置兜底补一次
+        if (!node.dataset.ytxDone && inView(node)) handle(node);
+        continue;
+      }
       node.dataset.ytxObs = '1';
       io.observe(node);
+      if (inView(node)) handle(node);
     }
   }
 
