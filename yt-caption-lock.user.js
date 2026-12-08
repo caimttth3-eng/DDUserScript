@@ -5,6 +5,7 @@
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
 // @version      2.3.0
 // @description  字幕自动开启并强制翻成指定语言（劫持 timedtext 请求注入 tlang，不依赖界面操作，切集自动续翻）；评论区自动展开长评论并翻译，译文独立成块、原文变灰、本地缓存复用，中文评论自动跳过；Shorts 字幕钉在画面底部 14%，可上下拖动并记住位置；右下角悬浮按钮可切换 9 种语言或一键关掉评论翻译
+// @description:en  Auto-enable YouTube captions and force-translate them by injecting tlang into timedtext requests; auto-expand long comments and translate them through Google Translate with local caching; pin Shorts captions to the bottom with draggable, remembered position; floating button to switch between 9 languages or turn comment translation off
 // @author       caimttth3-eng
 // @license      MIT
 // @homepageURL  https://github.com/caimttth3-eng/DDUserScript
