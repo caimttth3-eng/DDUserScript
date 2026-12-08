@@ -3,15 +3,17 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.3.0
-// @description  字幕自动开启并强制翻成指定语言（劫持 timedtext 请求注入 tlang，不依赖界面操作，切集自动续翻）；评论区自动展开长评论并翻译，译文独立成块、原文变灰、本地缓存复用，中文评论自动跳过；Shorts 字幕钉在画面底部 14%，可上下拖动并记住位置；右下角悬浮按钮可切换 9 种语言或一键关掉评论翻译
-// @description:en  Auto-enable YouTube captions and force-translate them by injecting tlang into timedtext requests; auto-expand long comments and translate them through Google Translate with local caching; pin Shorts captions to the bottom with draggable, remembered position; floating button to switch between 9 languages or turn comment translation off
+// @version      2.4.0
+// @description  字幕自动开启并强制翻成指定语言（劫持 timedtext 请求注入 tlang，不依赖界面操作，切集自动续翻）；评论区自动展开长评论并翻译，译文独立成块、原文变灰、本地缓存复用，中文评论自动跳过；Shorts 字幕钉在画面底部 14%，可上下拖动并记住位置；右下角悬浮按钮可切换 9 种语言或一键关掉评论翻译。同一套评论翻译逻辑也适配 TikTok 评论区
+// @description:en  Auto-enable YouTube captions and force-translate them by injecting tlang into timedtext requests; auto-expand long comments and translate them through Google Translate with local caching; pin Shorts captions to the bottom with draggable, remembered position; floating button to switch between 9 languages or turn comment translation off. The same comment pipeline also works on TikTok
 // @author       caimttth3-eng
 // @license      MIT
 // @homepageURL  https://github.com/caimttth3-eng/DDUserScript
 // @supportURL   https://github.com/caimttth3-eng/DDUserScript/issues
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
+// @match        https://www.tiktok.com/*
+// @match        https://*.tiktok.com/*
 // @run-at       document-start
 // @grant        none
 // @connect      translate.googleapis.com
@@ -24,18 +26,23 @@
  *   评论  COMMENT_TARGET: zh-CN   简体 / zh-TW 繁体 / en / ja / ko
  * 字幕用的是 YouTube 翻译语言代码（BCP-47），评论走 Google 翻译的普通语言代码。
  *
+ * 平台差异：YouTube 走字幕劫持 + 评论翻译 + Shorts 定位；TikTok 只跑评论翻译，
+ * 选择器换成 [data-e2e="comment-level-1"]，译文插在评论内容容器内。
+ *
  * Shorts 字幕位置：默认贴画面底部 14%，按住字幕上下拖动即可调位置，松手自动记住；
  * 想重置就删掉 localStorage 里的 ytx-cap-bottom。
  */
 (function () {
   'use strict';
 
+  const IS_TT = /(^|\.)tiktok\.com$/.test(location.hostname);
+
   const CONFIG = {
-    // 字幕
+    // 字幕（仅 YouTube）
     TARGET: 'zh-Hans',
     AUTO_OPEN: true,
     FALLBACK_CLICK: true,
-    // 评论翻译
+    // 评论翻译（两个平台通用）
     TRANSLATE_COMMENTS: true,
     EXPAND_COMMENTS: true,  // 长评论先自动点“了解详情/阅读更多”展开再翻
     COMMENT_TARGET: 'zh-CN',
@@ -44,106 +51,121 @@
     DEBUG: false
   };
 
-  const log = (...args) => { if (CONFIG.DEBUG) console.log('[YT增强]', ...args); };
+  const log = (...args) => { if (CONFIG.DEBUG) console.log('[评论译]', ...args); };
 
-  /* ======================= 1. 字幕：强制翻译语言 ======================= */
+  /* ======================= 0. 平台差异 ======================= */
 
-  const isTimedText = (u) => typeof u === 'string' && u.indexOf('/api/timedtext') !== -1;
-
-  function withTargetLang(url) {
-    try {
-      const u = new URL(url, location.href);
-      if (u.pathname !== '/api/timedtext') return url;
-      if (u.searchParams.get('tlang') === CONFIG.TARGET) return url;
-
-      const src = (u.searchParams.get('lang') || '').toLowerCase();
-      const tgt = CONFIG.TARGET.toLowerCase();
-      const srcBase = src.split('-')[0];
-      const tgtBase = tgt.split('-')[0];
-      if (srcBase && srcBase === tgtBase) {
-        if (!tgt.startsWith('zh') || src === 'zh' || src.startsWith('zh-')) return url;
-      }
-
-      u.searchParams.set('tlang', CONFIG.TARGET);
-      log('字幕注入翻译 →', CONFIG.TARGET);
-      return u.href;
-    } catch (e) {
-      return url;
-    }
-  }
-
-  const rawOpen = XMLHttpRequest.prototype.open;
-  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-    if (isTimedText(url)) url = withTargetLang(url);
-    return rawOpen.call(this, method, url, ...rest);
+  const PLAT = {
+    accent: IS_TT ? '#fe2c55' : '#3ea6ff',
+    accentRgb: IS_TT ? '254,44,85' : '62,166,255',
+    text: IS_TT ? 'var(--ui-text-1, #161823)' : 'var(--yt-spec-text-primary, #0f0f0f)',
+    secondary: IS_TT ? 'var(--ui-text-2, #8a8a8a)' : 'var(--yt-spec-text-secondary, #909090)',
+    btnBottom: IS_TT ? 132 : 84,
+    menuBottom: IS_TT ? 166 : 118,
+    textSel: IS_TT
+      ? '[data-e2e="comment-level-1"]'
+      : 'ytd-comment-view-model #content-text, ytd-comment-thread-renderer #content-text',
+    moreRe: IS_TT
+      ? /^(更多|展开|展开全文|See more|Read more|View more|Show more)$/i
+      : /^(了解详情|阅读更多|展开|展开回复|显示更多|更多|read\s*more|show\s*more|show\s*less)$/i,
+    skipReply: IS_TT   // TikTok 的“查看 N 条回复”不能点，YouTube 的“展开回复”可以点
   };
 
-  const rawFetch = window.fetch;
-  if (rawFetch) {
-    window.fetch = function (input, init) {
+  const REPLY_RE = /回复|repl(y|ies)/i;
+
+  /* ======================= 1. 字幕：强制翻译语言（仅 YouTube） ======================= */
+
+  if (!IS_TT) {
+    const isTimedText = (u) => typeof u === 'string' && u.indexOf('/api/timedtext') !== -1;
+
+    function withTargetLang(url) {
       try {
-        if (typeof input === 'string') {
-          if (isTimedText(input)) input = withTargetLang(input);
-        } else if (input && input.url && isTimedText(input.url)) {
-          input = new Request(withTargetLang(input.url), input);
+        const u = new URL(url, location.href);
+        if (u.pathname !== '/api/timedtext') return url;
+        if (u.searchParams.get('tlang') === CONFIG.TARGET) return url;
+
+        const src = (u.searchParams.get('lang') || '').toLowerCase();
+        const tgt = CONFIG.TARGET.toLowerCase();
+        const srcBase = src.split('-')[0];
+        const tgtBase = tgt.split('-')[0];
+        if (srcBase && srcBase === tgtBase) {
+          if (!tgt.startsWith('zh') || src === 'zh' || src.startsWith('zh-')) return url;
         }
-      } catch (e) { /* 保留原请求 */ }
-      return rawFetch.call(this, input, init);
-    };
-  }
 
-  if (CONFIG.AUTO_OPEN) {
-    try {
-      localStorage.setItem('yt-html5-player-modules::subtitlesModuleData::module-enabled', 'true');
-    } catch (e) { /* 忽略 */ }
-  }
-
-  const handledVideos = new Set();
-
-  function hasCaptions(player) {
-    try {
-      const r = player.getPlayerResponse().captions.playerCaptionsTracklistRenderer;
-      return !!(r && r.captionTracks && r.captionTracks.length);
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function ensureCaptions() {
-    if (!CONFIG.FALLBACK_CLICK) return;
-    const player = document.getElementById('movie_player');
-    if (!player || !player.getPlayerResponse) return;
-
-    let vid = '';
-    try { vid = player.getPlayerResponse().videoDetails.videoId || ''; } catch (e) {}
-    if (!vid || handledVideos.has(vid)) return;
-    if (!hasCaptions(player)) { log('该视频没有字幕轨道', vid); return; }
-    handledVideos.add(vid);
-
-    let tries = 0;
-    const timer = setInterval(() => {
-      tries++;
-      const btn = document.querySelector('.ytp-subtitles-button');
-      if (btn && !btn.disabled && btn.getAttribute('aria-pressed') !== 'true') {
-        btn.click();
-        log('点击 CC 按钮', vid);
+        u.searchParams.set('tlang', CONFIG.TARGET);
+        log('字幕注入翻译 →', CONFIG.TARGET);
+        return u.href;
+      } catch (e) {
+        return url;
       }
-      if (tries >= 10) clearInterval(timer);
-    }, 800);
+    }
+
+    const rawOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      if (isTimedText(url)) url = withTargetLang(url);
+      return rawOpen.call(this, method, url, ...rest);
+    };
+
+    const rawFetch = window.fetch;
+    if (rawFetch) {
+      window.fetch = function (input, init) {
+        try {
+          if (typeof input === 'string') {
+            if (isTimedText(input)) input = withTargetLang(input);
+          } else if (input && input.url && isTimedText(input.url)) {
+            input = new Request(withTargetLang(input.url), input);
+          }
+        } catch (e) { /* 保留原请求 */ }
+        return rawFetch.call(this, input, init);
+      };
+    }
+
+    if (CONFIG.AUTO_OPEN) {
+      try {
+        localStorage.setItem('yt-html5-player-modules::subtitlesModuleData::module-enabled', 'true');
+      } catch (e) { /* 忽略 */ }
+    }
+
+    const handledVideos = new Set();
+
+    function hasCaptions(player) {
+      try {
+        const r = player.getPlayerResponse().captions.playerCaptionsTracklistRenderer;
+        return !!(r && r.captionTracks && r.captionTracks.length);
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function ensureCaptions() {
+      if (!CONFIG.FALLBACK_CLICK) return;
+      const player = document.getElementById('movie_player');
+      if (!player || !player.getPlayerResponse) return;
+
+      let vid = '';
+      try { vid = player.getPlayerResponse().videoDetails.videoId || ''; } catch (e) { /* 忽略 */ }
+      if (!vid || handledVideos.has(vid)) return;
+      if (!hasCaptions(player)) { log('该视频没有字幕轨道', vid); return; }
+      handledVideos.add(vid);
+
+      let tries = 0;
+      const timer = setInterval(() => {
+        tries++;
+        const btn = document.querySelector('.ytp-subtitles-button');
+        if (btn && !btn.disabled && btn.getAttribute('aria-pressed') !== 'true') {
+          btn.click();
+          log('点击 CC 按钮', vid);
+        }
+        if (tries >= 10) clearInterval(timer);
+      }, 800);
+    }
+
+    document.addEventListener('yt-navigate-finish', () => setTimeout(ensureCaptions, 500), true);
+    document.addEventListener('DOMContentLoaded', () => setTimeout(ensureCaptions, 900), true);
+    setTimeout(ensureCaptions, 1500);
   }
 
-  document.addEventListener('yt-navigate-finish', () => setTimeout(ensureCaptions, 500), true);
-  document.addEventListener('DOMContentLoaded', () => setTimeout(ensureCaptions, 900), true);
-  setTimeout(ensureCaptions, 1500);
-
-  /* ======================= 2. 评论：自动翻译 ======================= */
-
-  if (!CONFIG.TRANSLATE_COMMENTS) return;
-
-  try {
-    const saved = localStorage.getItem('ytx-tr-on');
-    if (saved === '0') CONFIG.TRANSLATE_COMMENTS = false;
-  } catch (e) { /* 忽略 */ }
+  /* ======================= 2. 翻译请求队列 ======================= */
 
   const CACHE_KEY = 'ytx-tr-cache-v1';
   let cache = {};
@@ -167,7 +189,6 @@
     return 'c' + h;
   }
 
-  // 并发 + 间隔限制
   const queue = [];
   let active = 0;
   let lastAt = 0;
@@ -232,6 +253,8 @@
     return cjk >= visible.length * 0.3;
   }
 
+  /* ======================= 3. 样式 ======================= */
+
   const STYLE_ID = 'ytx-tr-style';
   function injectStyle() {
     if (document.getElementById(STYLE_ID)) return;
@@ -240,15 +263,19 @@
     style.textContent = `
       /* 只有真的翻译出了译文，原文才变灰 */
       .ytx-tr-host {
-        color: var(--yt-spec-text-secondary, #909090) !important;
+        color: ${PLAT.secondary} !important;
       }
       .ytx-tr {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
         margin: 6px 0 0 0;
         padding-left: 8px;
-        border-left: 2px solid rgba(62,166,255,.45);
+        border-left: 2px solid rgba(${PLAT.accentRgb},.45);
+        font-family: inherit;
         font-size: 1.4rem;
         line-height: 1.65;
-        color: var(--yt-spec-text-primary, #0f0f0f);
+        color: ${PLAT.text};
         white-space: pre-wrap;
         word-break: break-word;
         cursor: pointer;
@@ -261,12 +288,12 @@
         padding: 0 4px;
         border-radius: 3px;
         font-size: 1.1rem;
-        color: #3ea6ff;
-        border: 1px solid rgba(62,166,255,.4);
+        color: ${PLAT.accent};
+        border: 1px solid rgba(${PLAT.accentRgb},.4);
         vertical-align: 1px;
       }
       #ytx-toggle {
-        position: fixed; right: 14px; bottom: 84px; z-index: 9999;
+        position: fixed; right: 14px; bottom: ${PLAT.btnBottom}px; z-index: 2147483000;
         padding: 6px 10px; border-radius: 16px; cursor: pointer;
         font-size: 12px; line-height: 1;
         color: #ddd; background: rgba(32,32,32,.82);
@@ -276,7 +303,7 @@
       }
       #ytx-toggle:hover { opacity: 1; }
       #ytx-menu {
-        position: fixed; right: 14px; bottom: 118px; z-index: 10000;
+        position: fixed; right: 14px; bottom: ${PLAT.menuBottom}px; z-index: 2147483001;
         display: none; min-width: 142px; padding: 6px;
         border-radius: 10px;
         background: rgba(28,28,28,.97);
@@ -290,7 +317,7 @@
         cursor: pointer; font-family: inherit;
       }
       .ytx-item:hover { background: rgba(255,255,255,.12); }
-      .ytx-item[data-current="1"] { color: #3ea6ff; }
+      .ytx-item[data-current="1"] { color: ${PLAT.accent}; }
       .ytx-sep { height: 1px; margin: 5px 4px; background: rgba(255,255,255,.14); }
       /* Shorts：把字幕固定到画面下方，可上下拖动并记住位置 */
       #shorts-player .caption-window {
@@ -306,15 +333,23 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
-  const io = new IntersectionObserver((entries) => {    for (const entry of entries) {
+  /* ======================= 4. 评论 DOM 适配 ======================= */
+
+  const io = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
       if (!entry.isIntersecting) continue;
       io.unobserve(entry.target);
       handle(entry.target);
     }
-  }, { rootMargin: '240px 0px' });
+  }, { rootMargin: IS_TT ? '300px 0px' : '240px 0px' });
 
-  // 译文框挂在折叠容器外面，长评论被“了解详情”裁剪时译文也不会被一起裁掉
-  function boxHost(textEl) {
+  // YouTube：译文挂在 ytd-expander 外面，长评论被裁剪时译文不会被一起裁掉
+  // TikTok：评论是 flex row(头像+内容) 套 flex column 的结构，译文必须放进 column 容器里，
+  //         挂到外面会被当成第二个 flex item 挤成窄条
+  function commentHost(textEl) {
+    if (IS_TT) {
+      return textEl.closest('div[class*="DivCommentContentWrapper"]') || textEl.parentElement;
+    }
     const expander = textEl.closest('ytd-expander');
     if (expander && expander.parentElement) return expander;
     return textEl;
@@ -323,7 +358,14 @@
   function createBox(textEl) {
     const box = document.createElement('div');
     box.className = 'ytx-tr';
-    boxHost(textEl).insertAdjacentElement('afterend', box);
+    const host = commentHost(textEl);
+    if (IS_TT) {
+      // 紧跟文字节点，独占一行
+      if (textEl.parentElement === host && textEl.nextSibling) host.insertBefore(box, textEl.nextSibling);
+      else host.appendChild(box);
+    } else {
+      host.insertAdjacentElement('afterend', box);
+    }
     return box;
   }
 
@@ -342,12 +384,26 @@
   }
 
   function findBox(textEl) {
-    let next = boxHost(textEl).nextElementSibling;
+    if (IS_TT) return commentHost(textEl).querySelector('.ytx-tr');
+    let next = commentHost(textEl).nextElementSibling;
     while (next) {
       if (next.classList && next.classList.contains('ytx-tr')) return next;
       next = next.nextElementSibling;
     }
     return null;
+  }
+
+  function removeBoxes(textEl) {
+    if (IS_TT) {
+      commentHost(textEl).querySelectorAll('.ytx-tr').forEach(b => b.remove());
+      return;
+    }
+    let next = commentHost(textEl).nextElementSibling;
+    while (next) {
+      const after = next.nextElementSibling;
+      if (next.classList && next.classList.contains('ytx-tr')) next.remove();
+      next = after;
+    }
   }
 
   function readText(el) {
@@ -356,15 +412,31 @@
 
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
-  // 找长评论里的“了解详情 / 阅读更多 / Read more”按钮（已展开的不可见）
+  // YouTube 找「了解详情 / 阅读更多」，TikTok 找评论截断的「更多」，都排除「查看 N 条回复」
   function findMoreButton(scope) {
-    const cands = scope.querySelectorAll('#more, #more-button, .more-button, tp-yt-paper-button, yt-button-shape button');
+    if (!scope) return null;
+    const cands = IS_TT
+      ? scope.querySelectorAll('button, div[role="button"]')
+      : scope.querySelectorAll('#more, #more-button, .more-button, tp-yt-paper-button, yt-button-shape button');
     for (const c of cands) {
       if (!c || c.offsetParent === null) continue;
       const t = (c.innerText || c.textContent || '').trim();
-      if (/^(了解详情|阅读更多|展开|展开回复|显示更多|更多|read\s*more|show\s*more|show\s*less)$/i.test(t)) return c;
+      if (!t) continue;
+      if (PLAT.skipReply && REPLY_RE.test(t)) continue;
+      if (PLAT.moreRe.test(t)) return c;
     }
     return null;
+  }
+
+  function commentScope(textEl) {
+    if (IS_TT) {
+      return textEl.closest('div[class*="DivCommentItemWrapper"]') ||
+        textEl.closest('div[class*="DivCommentContentWrapper"]') ||
+        textEl.parentElement;
+    }
+    return textEl.closest('ytd-comment-view-model') ||
+      textEl.closest('ytd-comment-thread-renderer') ||
+      textEl.closest('ytd-expander');
   }
 
   async function expandComment(textEl, scope) {
@@ -374,11 +446,11 @@
     try { btn.click(); } catch (e) { return textEl; }
     log('展开长评论', (btn.innerText || '').trim());
     for (let i = 0; i < 6; i++) {
-      await wait(100);
-      const cur = scope.querySelector('#content-text');
+      await wait(IS_TT ? 120 : 100);
+      const cur = scope.querySelector(IS_TT ? PLAT.textSel : '#content-text');
       if (cur && (btn.offsetParent === null || !btn.isConnected || readText(cur).length > before.length)) return cur;
     }
-    return scope.querySelector('#content-text') || textEl;
+    return scope.querySelector(IS_TT ? PLAT.textSel : '#content-text') || textEl;
   }
 
   async function handle(textEl) {
@@ -388,7 +460,7 @@
     try {
       let target = textEl;
       if (CONFIG.EXPAND_COMMENTS) {
-        const scope = textEl.closest('ytd-comment-view-model') || textEl.closest('ytd-comment-thread-renderer') || textEl.closest('ytd-expander');
+        const scope = commentScope(textEl);
         if (scope) {
           try {
             const next = await expandComment(textEl, scope);
@@ -459,19 +531,17 @@
     }
   }
 
-  function removeBoxes(textEl) {
-    let next = boxHost(textEl).nextElementSibling;
-    while (next) {
-      const after = next.nextElementSibling;
-      if (next.classList && next.classList.contains('ytx-tr')) next.remove();
-      next = after;
-    }
+  /* ======================= 5. 扫描与重扫 ======================= */
+
+  let scanTimerFn = null;
+  function scheduleScan() {
+    if (scanTimerFn) return;
+    scanTimerFn = setTimeout(() => { scanTimerFn = null; scan(); }, 400);
   }
 
-  let scanTimer = null;
   function scan() {
     if (!CONFIG.TRANSLATE_COMMENTS) return;
-    const nodes = document.querySelectorAll('ytd-comment-view-model #content-text, ytd-comment-thread-renderer #content-text');
+    const nodes = document.querySelectorAll(PLAT.textSel);
     for (const node of nodes) {
       const cur = readText(node);
       // 评论列表会复用节点，文字一变就按“新评论”重新处理
@@ -483,7 +553,7 @@
         removeBoxes(node);
       }
       if (node.dataset.ytxDone) {
-        // 译文框被 YouTube 重渲染弄丢了就按缓存补回来
+        // 译文框被平台重渲染弄丢了就按缓存补回来
         const key = hash(CONFIG.COMMENT_TARGET + '|' + cur);
         if (cache[key] && !findBox(node)) {
           render(createBox(node), cache[key]);
@@ -496,6 +566,8 @@
       io.observe(node);
     }
   }
+
+  /* ======================= 6. 语言面板 ======================= */
 
   const LANGS = [
     { name: '简体中文', sub: 'zh-Hans', com: 'zh-CN' },
@@ -524,29 +596,32 @@
 
   function resetAllComments() {
     document.querySelectorAll('.ytx-tr').forEach(b => b.remove());
-    document.querySelectorAll('ytd-comment-view-model #content-text, ytd-comment-thread-renderer #content-text')
-      .forEach(n => {
-        delete n.dataset.ytxDone;
-        delete n.dataset.ytxObs;
-        n.classList.remove('ytx-tr-host');
-        delete n.dataset.ytxKey;   // 让下次扫描重新识别
-      });
+    document.querySelectorAll(PLAT.textSel).forEach(n => {
+      delete n.dataset.ytxDone;
+      delete n.dataset.ytxObs;
+      n.classList.remove('ytx-tr-host');
+      delete n.dataset.ytxKey;   // 让下次扫描重新识别
+    });
     scan();
   }
 
+  // YouTube：关一次 CC 再开，强制重新拉带 tlang 的字幕
   function refreshCaptions() {
+    if (IS_TT) return;
     const btn = document.querySelector('.ytp-subtitles-button');
     if (!btn || btn.getAttribute('aria-pressed') !== 'true') return;
-    btn.click();                                   // 关一次，强制重新拉字幕
+    btn.click();
     setTimeout(() => { if (btn.getAttribute('aria-pressed') !== 'true') btn.click(); }, 450);
   }
 
   function applyLang(lang) {
     CONFIG.TARGET = lang.sub;
     CONFIG.COMMENT_TARGET = lang.com;
-    try { localStorage.setItem('ytx-lang', lang.com); } catch (e) {}
+    try {
+      localStorage.setItem('ytx-lang', lang.com);
+      localStorage.setItem('ytx-tr-on', '1');
+    } catch (e) { /* 忽略 */ }
     CONFIG.TRANSLATE_COMMENTS = true;
-    try { localStorage.setItem('ytx-tr-on', '1'); } catch (e) {}
     paintLang();
     resetAllComments();
     refreshCaptions();
@@ -555,12 +630,11 @@
 
   function toggleComments() {
     CONFIG.TRANSLATE_COMMENTS = !CONFIG.TRANSLATE_COMMENTS;
-    try { localStorage.setItem('ytx-tr-on', CONFIG.TRANSLATE_COMMENTS ? '1' : '0'); } catch (e) {}
+    try { localStorage.setItem('ytx-tr-on', CONFIG.TRANSLATE_COMMENTS ? '1' : '0'); } catch (e) { /* 忽略 */ }
     paintLang();
     if (!CONFIG.TRANSLATE_COMMENTS) {
       document.querySelectorAll('.ytx-tr').forEach(b => { b.style.display = 'none'; });
-      document.querySelectorAll('ytd-comment-view-model #content-text, ytd-comment-thread-renderer #content-text')
-        .forEach(n => n.classList.remove('ytx-tr-host'));
+      document.querySelectorAll(PLAT.textSel).forEach(n => n.classList.remove('ytx-tr-host'));
     } else {
       resetAllComments();
     }
@@ -601,7 +675,11 @@
     try {
       const savedLang = localStorage.getItem('ytx-lang');
       const hit = LANGS.find(l => l.com === savedLang);
-      if (hit) { CONFIG.TARGET = hit.sub; CONFIG.COMMENT_TARGET = hit.com; }
+      if (hit) {
+        CONFIG.TARGET = hit.sub;
+        CONFIG.COMMENT_TARGET = hit.com;
+      }
+      if (localStorage.getItem('ytx-tr-on') === '0') CONFIG.TRANSLATE_COMMENTS = false;
     } catch (e) { /* 忽略 */ }
     langMenu = document.createElement('div');
     langMenu.id = 'ytx-menu';
@@ -627,84 +705,93 @@
     document.body.appendChild(langBtn);
   }
 
-  /* ============ 3. Shorts 字幕位置：固定底部 + 拖动记忆 ============ */
+  /* ======================= 7. Shorts 字幕位置（仅 YouTube） ======================= */
 
-  const CAP_POS_KEY = 'ytx-cap-bottom';
+  if (!IS_TT) {
+    const CAP_POS_KEY = 'ytx-cap-bottom';
 
-  function capBottomPct() {
-    try {
-      const v = parseFloat(localStorage.getItem(CAP_POS_KEY));
-      return isFinite(v) ? Math.min(80, Math.max(2, v)) : 14;
-    } catch (e) { return 14; }
-  }
-
-  function setCapBottom(pct) {
-    const player = document.getElementById('shorts-player');
-    if (player) player.style.setProperty('--ytx-cap-bottom', pct + '%');
-  }
-
-  let capDrag = null;
-
-  function capPointerDown(e) {
-    const win = e.target && e.target.closest ? e.target.closest('.caption-window') : null;
-    if (!win || !location.pathname.startsWith('/shorts')) return;
-    const player = document.getElementById('shorts-player');
-    if (!player || !player.contains(win)) return;
-    const rect = player.getBoundingClientRect();
-    if (!rect.height) return;
-    capDrag = { startY: e.clientY, startBottom: capBottomPct(), height: rect.height, value: null };
-    setCapBottom(capDrag.startBottom);
-    document.addEventListener('pointermove', capPointerMove, true);
-    document.addEventListener('pointerup', capPointerUp, true);
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  function capPointerMove(e) {
-    if (!capDrag) return;
-    const delta = (capDrag.startY - e.clientY) / capDrag.height * 100;
-    const v = Math.min(80, Math.max(2, capDrag.startBottom + delta));
-    capDrag.value = v;
-    setCapBottom(v.toFixed(1));
-    e.preventDefault();
-    e.stopPropagation();
-  }
-
-  function capPointerUp() {
-    if (!capDrag) return;
-    if (capDrag.value !== null) {
-      try { localStorage.setItem(CAP_POS_KEY, capDrag.value.toFixed(1)); } catch (e) {}
-      log('记住字幕位置', capDrag.value.toFixed(1) + '%');
+    function capBottomPct() {
+      try {
+        const v = parseFloat(localStorage.getItem(CAP_POS_KEY));
+        return isFinite(v) ? Math.min(80, Math.max(2, v)) : 14;
+      } catch (e) { return 14; }
     }
-    document.removeEventListener('pointermove', capPointerMove, true);
-    document.removeEventListener('pointerup', capPointerUp, true);
-    capDrag = null;
+
+    function setCapBottom(pct) {
+      const player = document.getElementById('shorts-player');
+      if (player) player.style.setProperty('--ytx-cap-bottom', pct + '%');
+    }
+
+    let capDrag = null;
+
+    function capPointerDown(e) {
+      const win = e.target && e.target.closest ? e.target.closest('.caption-window') : null;
+      if (!win || !location.pathname.startsWith('/shorts')) return;
+      const player = document.getElementById('shorts-player');
+      if (!player || !player.contains(win)) return;
+      const rect = player.getBoundingClientRect();
+      if (!rect.height) return;
+      capDrag = { startY: e.clientY, startBottom: capBottomPct(), height: rect.height, value: null };
+      setCapBottom(capDrag.startBottom);
+      document.addEventListener('pointermove', capPointerMove, true);
+      document.addEventListener('pointerup', capPointerUp, true);
+      e.preventDefault();
+      e.stopPropagation();
+    }
+
+    function capPointerMove(e) {
+      if (!capDrag) return;
+      const delta = (capDrag.startY - e.clientY) / capDrag.height * 100;
+      const v = Math.min(80, Math.max(2, capDrag.startBottom + delta));
+      capDrag.value = v;
+      setCapBottom(v.toFixed(1));
+      e.preventDefault();
+      e.stopPropagation();
+    }
+
+    function capPointerUp() {
+      if (!capDrag) return;
+      if (capDrag.value !== null) {
+        try { localStorage.setItem(CAP_POS_KEY, capDrag.value.toFixed(1)); } catch (e) { /* 忽略 */ }
+        log('记住字幕位置', capDrag.value.toFixed(1) + '%');
+      }
+      document.removeEventListener('pointermove', capPointerMove, true);
+      document.removeEventListener('pointerup', capPointerUp, true);
+      capDrag = null;
+    }
+
+    function initShortsCaption() {
+      if (!location.pathname.startsWith('/shorts')) return;
+      const player = document.getElementById('shorts-player');
+      if (!player) return;
+      setCapBottom(capBottomPct());
+    }
+
+    window.__ytxShorts = { init: initShortsCaption, down: capPointerDown };
+    document.addEventListener('pointerdown', capPointerDown, true);
+    setInterval(initShortsCaption, 1500);
   }
 
-  function initShortsCaption() {
-    if (!location.pathname.startsWith('/shorts')) return;
-    const player = document.getElementById('shorts-player');
-    if (!player) return;
-    setCapBottom(capBottomPct());
-    return;
-  }
+  /* ======================= 8. 启动 ======================= */
 
   function boot() {
     injectStyle();
-    document.addEventListener('pointerdown', capPointerDown, true);
     makeToggle();
-    initShortsCaption();
     scan();
-    const mo = new MutationObserver(() => {
-      if (scanTimer) return;
-      scanTimer = setTimeout(() => { scanTimer = null; scan(); }, 400);
-    });
+    const mo = new MutationObserver(scheduleScan);
     mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    // 评论区滚动懒加载，定时兜底扫一遍
+    setInterval(scan, 1500);
+    if (!IS_TT) {
+      window.__ytxShorts && window.__ytxShorts.init();
+    }
   }
 
   if (document.body) boot();
   else document.addEventListener('DOMContentLoaded', boot, { once: true });
-  document.addEventListener('yt-navigate-finish', () => setTimeout(scan, 300), true);
-  document.addEventListener('yt-navigate-finish', () => setTimeout(initShortsCaption, 500), true);
-  setInterval(initShortsCaption, 1500);
+
+  if (!IS_TT) {
+    document.addEventListener('yt-navigate-finish', () => setTimeout(scan, 300), true);
+    document.addEventListener('yt-navigate-finish', () => setTimeout(() => window.__ytxShorts && window.__ytxShorts.init(), 500), true);
+  }
 })();
