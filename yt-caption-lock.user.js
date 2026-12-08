@@ -1,0 +1,709 @@
+// ==UserScript==
+// @name         🔒 YouTube 字幕锁 + 评论译
+// @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
+// @name:en      YouTube Caption Lock + Comment Translator
+// @namespace    https://github.com/caimttth3-eng/DDUserScript
+// @version      2.3.0
+// @description  字幕自动开启并强制翻成指定语言（劫持 timedtext 请求注入 tlang，不依赖界面操作，切集自动续翻）；评论区自动展开长评论并翻译，译文独立成块、原文变灰、本地缓存复用，中文评论自动跳过；Shorts 字幕钉在画面底部 14%，可上下拖动并记住位置；右下角悬浮按钮可切换 9 种语言或一键关掉评论翻译
+// @author       caimttth3-eng
+// @license      MIT
+// @homepageURL  https://github.com/caimttth3-eng/DDUserScript
+// @supportURL   https://github.com/caimttth3-eng/DDUserScript/issues
+// @match        https://www.youtube.com/*
+// @match        https://m.youtube.com/*
+// @run-at       document-start
+// @grant        none
+// @connect      translate.googleapis.com
+// @noframes
+// ==/UserScript==
+
+/*
+ * 想换目标语言，改 CONFIG 里的两项：
+ *   字幕  TARGET:         zh-Hans 简体 / zh-Hant 繁体 / en / ja / ko
+ *   评论  COMMENT_TARGET: zh-CN   简体 / zh-TW 繁体 / en / ja / ko
+ * 字幕用的是 YouTube 翻译语言代码（BCP-47），评论走 Google 翻译的普通语言代码。
+ *
+ * Shorts 字幕位置：默认贴画面底部 14%，按住字幕上下拖动即可调位置，松手自动记住；
+ * 想重置就删掉 localStorage 里的 ytx-cap-bottom。
+ */
+(function () {
+  'use strict';
+
+  const CONFIG = {
+    // 字幕
+    TARGET: 'zh-Hans',
+    AUTO_OPEN: true,
+    FALLBACK_CLICK: true,
+    // 评论翻译
+    TRANSLATE_COMMENTS: true,
+    EXPAND_COMMENTS: true,  // 长评论先自动点“了解详情/阅读更多”展开再翻
+    COMMENT_TARGET: 'zh-CN',
+    CONCURRENCY: 2,        // 同时进行的翻译请求数
+    MIN_GAP: 300,          // 两次请求最小间隔(ms)，太密会被 Google 限流
+    DEBUG: false
+  };
+
+  const log = (...args) => { if (CONFIG.DEBUG) console.log('[YT增强]', ...args); };
+
+  /* ======================= 1. 字幕：强制翻译语言 ======================= */
+
+  const isTimedText = (u) => typeof u === 'string' && u.indexOf('/api/timedtext') !== -1;
+
+  function withTargetLang(url) {
+    try {
+      const u = new URL(url, location.href);
+      if (u.pathname !== '/api/timedtext') return url;
+      if (u.searchParams.get('tlang') === CONFIG.TARGET) return url;
+
+      const src = (u.searchParams.get('lang') || '').toLowerCase();
+      const tgt = CONFIG.TARGET.toLowerCase();
+      const srcBase = src.split('-')[0];
+      const tgtBase = tgt.split('-')[0];
+      if (srcBase && srcBase === tgtBase) {
+        if (!tgt.startsWith('zh') || src === 'zh' || src.startsWith('zh-')) return url;
+      }
+
+      u.searchParams.set('tlang', CONFIG.TARGET);
+      log('字幕注入翻译 →', CONFIG.TARGET);
+      return u.href;
+    } catch (e) {
+      return url;
+    }
+  }
+
+  const rawOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    if (isTimedText(url)) url = withTargetLang(url);
+    return rawOpen.call(this, method, url, ...rest);
+  };
+
+  const rawFetch = window.fetch;
+  if (rawFetch) {
+    window.fetch = function (input, init) {
+      try {
+        if (typeof input === 'string') {
+          if (isTimedText(input)) input = withTargetLang(input);
+        } else if (input && input.url && isTimedText(input.url)) {
+          input = new Request(withTargetLang(input.url), input);
+        }
+      } catch (e) { /* 保留原请求 */ }
+      return rawFetch.call(this, input, init);
+    };
+  }
+
+  if (CONFIG.AUTO_OPEN) {
+    try {
+      localStorage.setItem('yt-html5-player-modules::subtitlesModuleData::module-enabled', 'true');
+    } catch (e) { /* 忽略 */ }
+  }
+
+  const handledVideos = new Set();
+
+  function hasCaptions(player) {
+    try {
+      const r = player.getPlayerResponse().captions.playerCaptionsTracklistRenderer;
+      return !!(r && r.captionTracks && r.captionTracks.length);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function ensureCaptions() {
+    if (!CONFIG.FALLBACK_CLICK) return;
+    const player = document.getElementById('movie_player');
+    if (!player || !player.getPlayerResponse) return;
+
+    let vid = '';
+    try { vid = player.getPlayerResponse().videoDetails.videoId || ''; } catch (e) {}
+    if (!vid || handledVideos.has(vid)) return;
+    if (!hasCaptions(player)) { log('该视频没有字幕轨道', vid); return; }
+    handledVideos.add(vid);
+
+    let tries = 0;
+    const timer = setInterval(() => {
+      tries++;
+      const btn = document.querySelector('.ytp-subtitles-button');
+      if (btn && !btn.disabled && btn.getAttribute('aria-pressed') !== 'true') {
+        btn.click();
+        log('点击 CC 按钮', vid);
+      }
+      if (tries >= 10) clearInterval(timer);
+    }, 800);
+  }
+
+  document.addEventListener('yt-navigate-finish', () => setTimeout(ensureCaptions, 500), true);
+  document.addEventListener('DOMContentLoaded', () => setTimeout(ensureCaptions, 900), true);
+  setTimeout(ensureCaptions, 1500);
+
+  /* ======================= 2. 评论：自动翻译 ======================= */
+
+  if (!CONFIG.TRANSLATE_COMMENTS) return;
+
+  try {
+    const saved = localStorage.getItem('ytx-tr-on');
+    if (saved === '0') CONFIG.TRANSLATE_COMMENTS = false;
+  } catch (e) { /* 忽略 */ }
+
+  const CACHE_KEY = 'ytx-tr-cache-v1';
+  let cache = {};
+  try { cache = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}') || {}; } catch (e) { cache = {}; }
+
+  let cacheTimer = null;
+  function saveCache() {
+    clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(() => {
+      try {
+        const keys = Object.keys(cache);
+        if (keys.length > 2000) keys.slice(0, keys.length - 2000).forEach(k => delete cache[k]);
+        localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+      } catch (e) { /* 忽略 */ }
+    }, 600);
+  }
+
+  function hash(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+    return 'c' + h;
+  }
+
+  // 并发 + 间隔限制
+  const queue = [];
+  let active = 0;
+  let lastAt = 0;
+
+  function schedule(fn) {
+    return new Promise((resolve, reject) => {
+      queue.push({ fn, resolve, reject });
+      pump();
+    });
+  }
+
+  function pump() {
+    if (active >= CONFIG.CONCURRENCY) return;
+    const job = queue.shift();
+    if (!job) return;
+    const wait = Math.max(0, CONFIG.MIN_GAP - (Date.now() - lastAt));
+    active++;
+    setTimeout(async () => {
+      lastAt = Date.now();
+      try { job.resolve(await job.fn()); }
+      catch (e) { job.reject(e); }
+      finally { active--; pump(); }
+    }, wait);
+  }
+
+  async function requestTranslate(text) {
+    const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
+      encodeURIComponent(CONFIG.COMMENT_TARGET) + '&dt=t&q=' + encodeURIComponent(text);
+    const res = await fetch(url, { credentials: 'omit' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const src = String(data && data[2] || '').toLowerCase();
+    const out = (data && data[0] || []).map(p => (p && p[0]) || '').join('');
+    return { text: out, src };
+  }
+
+  // 长评论按句子切开，避免单次请求过长
+  function splitText(text, max) {
+    max = max || 800;
+    if (text.length <= max) return [text];
+    const parts = [];
+    let rest = text;
+    while (rest.length > max) {
+      let cut = -1;
+      for (const mark of ['. ', '! ', '? ', '。', '！', '？', '\n']) {
+        const i = rest.lastIndexOf(mark, max);
+        if (i > cut) cut = i + (mark === '. ' || mark === '! ' || mark === '? ' ? 1 : 0);
+      }
+      if (cut < 200) cut = max;
+      parts.push(rest.slice(0, cut + 1));
+      rest = rest.slice(cut + 1);
+    }
+    if (rest.trim()) parts.push(rest);
+    return parts;
+  }
+
+  const CJK = /[\u3400-\u4dbf\u4e00-\u9fff]/;
+  function looksChinese(text) {
+    const visible = text.replace(/\s/g, '');
+    if (!visible) return false;
+    const cjk = (text.match(/[\u3400-\u4dbf\u4e00-\u9fff]/g) || []).length;
+    return cjk >= visible.length * 0.3;
+  }
+
+  const STYLE_ID = 'ytx-tr-style';
+  function injectStyle() {
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = `
+      /* 只有真的翻译出了译文，原文才变灰 */
+      .ytx-tr-host {
+        color: var(--yt-spec-text-secondary, #909090) !important;
+      }
+      .ytx-tr {
+        margin: 6px 0 0 0;
+        padding-left: 8px;
+        border-left: 2px solid rgba(62,166,255,.45);
+        font-size: 1.4rem;
+        line-height: 1.65;
+        color: var(--yt-spec-text-primary, #0f0f0f);
+        white-space: pre-wrap;
+        word-break: break-word;
+        cursor: pointer;
+      }
+      .ytx-tr:hover { opacity: .82; }
+      .ytx-tr[data-fail="1"] { color: #e08a8a; border-left-color: rgba(224,138,138,.5); }
+      .ytx-tr-badge {
+        display: inline-block;
+        margin-right: 6px;
+        padding: 0 4px;
+        border-radius: 3px;
+        font-size: 1.1rem;
+        color: #3ea6ff;
+        border: 1px solid rgba(62,166,255,.4);
+        vertical-align: 1px;
+      }
+      #ytx-toggle {
+        position: fixed; right: 14px; bottom: 84px; z-index: 9999;
+        padding: 6px 10px; border-radius: 16px; cursor: pointer;
+        font-size: 12px; line-height: 1;
+        color: #ddd; background: rgba(32,32,32,.82);
+        border: 1px solid rgba(255,255,255,.18);
+        opacity: .72;
+        font-family: inherit;
+      }
+      #ytx-toggle:hover { opacity: 1; }
+      #ytx-menu {
+        position: fixed; right: 14px; bottom: 118px; z-index: 10000;
+        display: none; min-width: 142px; padding: 6px;
+        border-radius: 10px;
+        background: rgba(28,28,28,.97);
+        border: 1px solid rgba(255,255,255,.14);
+        box-shadow: 0 8px 28px rgba(0,0,0,.5);
+      }
+      .ytx-item {
+        display: block; width: 100%; padding: 7px 10px;
+        border: 0; border-radius: 6px; background: transparent;
+        color: #ddd; font-size: 12px; line-height: 1.2; text-align: left;
+        cursor: pointer; font-family: inherit;
+      }
+      .ytx-item:hover { background: rgba(255,255,255,.12); }
+      .ytx-item[data-current="1"] { color: #3ea6ff; }
+      .ytx-sep { height: 1px; margin: 5px 4px; background: rgba(255,255,255,.14); }
+      /* Shorts：把字幕固定到画面下方，可上下拖动并记住位置 */
+      #shorts-player .caption-window {
+        top: auto !important;
+        bottom: var(--ytx-cap-bottom, 14%) !important;
+        left: 50% !important;
+        right: auto !important;
+        transform: translateX(-50%) !important;
+        margin: 0 !important;
+        transition: none !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  const io = new IntersectionObserver((entries) => {    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      io.unobserve(entry.target);
+      handle(entry.target);
+    }
+  }, { rootMargin: '240px 0px' });
+
+  // 译文框挂在折叠容器外面，长评论被“了解详情”裁剪时译文也不会被一起裁掉
+  function boxHost(textEl) {
+    const expander = textEl.closest('ytd-expander');
+    if (expander && expander.parentElement) return expander;
+    return textEl;
+  }
+
+  function createBox(textEl) {
+    const box = document.createElement('div');
+    box.className = 'ytx-tr';
+    boxHost(textEl).insertAdjacentElement('afterend', box);
+    return box;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function render(box, translated) {
+    // YouTube 开启了 Trusted Types，不能用 innerHTML，这里全程 DOM 节点
+    clear(box);
+    const badge = document.createElement('span');
+    badge.className = 'ytx-tr-badge';
+    badge.textContent = '译';
+    box.appendChild(badge);
+    box.appendChild(document.createTextNode(translated));
+  }
+
+  function findBox(textEl) {
+    let next = boxHost(textEl).nextElementSibling;
+    while (next) {
+      if (next.classList && next.classList.contains('ytx-tr')) return next;
+      next = next.nextElementSibling;
+    }
+    return null;
+  }
+
+  function readText(el) {
+    return (el.innerText || el.textContent || '').trim();
+  }
+
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+
+  // 找长评论里的“了解详情 / 阅读更多 / Read more”按钮（已展开的不可见）
+  function findMoreButton(scope) {
+    const cands = scope.querySelectorAll('#more, #more-button, .more-button, tp-yt-paper-button, yt-button-shape button');
+    for (const c of cands) {
+      if (!c || c.offsetParent === null) continue;
+      const t = (c.innerText || c.textContent || '').trim();
+      if (/^(了解详情|阅读更多|展开|展开回复|显示更多|更多|read\s*more|show\s*more|show\s*less)$/i.test(t)) return c;
+    }
+    return null;
+  }
+
+  async function expandComment(textEl, scope) {
+    const btn = findMoreButton(scope);
+    if (!btn) return textEl;
+    const before = readText(textEl);
+    try { btn.click(); } catch (e) { return textEl; }
+    log('展开长评论', (btn.innerText || '').trim());
+    for (let i = 0; i < 6; i++) {
+      await wait(100);
+      const cur = scope.querySelector('#content-text');
+      if (cur && (btn.offsetParent === null || !btn.isConnected || readText(cur).length > before.length)) return cur;
+    }
+    return scope.querySelector('#content-text') || textEl;
+  }
+
+  async function handle(textEl) {
+    if (!textEl || !CONFIG.TRANSLATE_COMMENTS) return;
+    if (textEl.dataset.ytxDone || textEl.dataset.ytxBusy) return;
+    textEl.dataset.ytxBusy = '1';
+    try {
+      let target = textEl;
+      if (CONFIG.EXPAND_COMMENTS) {
+        const scope = textEl.closest('ytd-comment-view-model') || textEl.closest('ytd-comment-thread-renderer') || textEl.closest('ytd-expander');
+        if (scope) {
+          try {
+            const next = await expandComment(textEl, scope);
+            if (next && next !== textEl) { textEl.dataset.ytxDone = '1'; target = next; }
+          } catch (e) { /* 展开失败就按原文翻 */ }
+        }
+      }
+      if (target.dataset.ytxDone || !CONFIG.TRANSLATE_COMMENTS) return;
+
+      const text = readText(target);
+      target.dataset.ytxKey = text;   // 避免展开后的文字变化又被当成新评论
+      if (text.length < 2) { target.dataset.ytxDone = '1'; return; }
+      target.dataset.ytxDone = '1';
+      if (looksChinese(text)) return;
+      translate(target, text, 0);
+    } finally {
+      delete textEl.dataset.ytxBusy;
+    }
+  }
+
+  async function translate(textEl, text, attempt) {
+    if (!CONFIG.TRANSLATE_COMMENTS) return;
+    if (!textEl.isConnected) return;
+
+    const key = hash(CONFIG.COMMENT_TARGET + '|' + text);
+    const box = findBox(textEl) || createBox(textEl);
+    // 节点被虚拟列表复用、文字已经换掉时，丢弃这次结果
+    const stillCurrent = () => textEl.isConnected && readText(textEl) === text;
+
+    if (cache[key]) {
+      if (!stillCurrent()) { box.remove(); return; }
+      render(box, cache[key]);
+      textEl.classList.add('ytx-tr-host');
+      return;
+    }
+
+    try {
+      let out = '';
+      let skip = false;
+      for (const part of splitText(text)) {
+        const r = await schedule(() => requestTranslate(part));
+        if (r.src && CJK.test(CONFIG.COMMENT_TARGET) && (r.src === 'zh' || r.src.startsWith('zh-'))) { skip = true; break; }
+        out += r.text;
+      }
+      if (!stillCurrent()) { box.remove(); return; }
+      if (skip) { box.remove(); textEl.classList.remove('ytx-tr-host'); return; }
+      out = out.trim();
+      if (!out || out === text) { box.remove(); textEl.classList.remove('ytx-tr-host'); return; }
+
+      cache[key] = out;
+      saveCache();
+      render(box, out);
+      textEl.classList.add('ytx-tr-host');
+      log('已翻译评论', out.slice(0, 20) + '…');
+    } catch (e) {
+      log('翻译失败', e && e.message);
+      if (attempt < 1) {
+        setTimeout(() => translate(textEl, text, attempt + 1), 1600);
+      } else if (stillCurrent()) {
+        box.dataset.fail = '1';
+        box.textContent = '翻译失败（网络不可达），点击重试';
+        box.onclick = () => {
+          box.removeAttribute('data-fail');
+          box.onclick = null;
+          translate(textEl, text, 0);
+        };
+      }
+    }
+  }
+
+  function removeBoxes(textEl) {
+    let next = boxHost(textEl).nextElementSibling;
+    while (next) {
+      const after = next.nextElementSibling;
+      if (next.classList && next.classList.contains('ytx-tr')) next.remove();
+      next = after;
+    }
+  }
+
+  let scanTimer = null;
+  function scan() {
+    if (!CONFIG.TRANSLATE_COMMENTS) return;
+    const nodes = document.querySelectorAll('ytd-comment-view-model #content-text, ytd-comment-thread-renderer #content-text');
+    for (const node of nodes) {
+      const cur = readText(node);
+      // 评论列表会复用节点，文字一变就按“新评论”重新处理
+      if (node.dataset.ytxKey !== cur) {
+        node.dataset.ytxKey = cur;
+        delete node.dataset.ytxDone;
+        delete node.dataset.ytxObs;
+        node.classList.remove('ytx-tr-host');
+        removeBoxes(node);
+      }
+      if (node.dataset.ytxDone) {
+        // 译文框被 YouTube 重渲染弄丢了就按缓存补回来
+        const key = hash(CONFIG.COMMENT_TARGET + '|' + cur);
+        if (cache[key] && !findBox(node)) {
+          render(createBox(node), cache[key]);
+          node.classList.add('ytx-tr-host');
+        }
+        continue;
+      }
+      if (node.dataset.ytxObs) continue;
+      node.dataset.ytxObs = '1';
+      io.observe(node);
+    }
+  }
+
+  const LANGS = [
+    { name: '简体中文', sub: 'zh-Hans', com: 'zh-CN' },
+    { name: '繁體中文', sub: 'zh-Hant', com: 'zh-TW' },
+    { name: 'English', sub: 'en', com: 'en' },
+    { name: '日本語', sub: 'ja', com: 'ja' },
+    { name: '한국어', sub: 'ko', com: 'ko' },
+    { name: 'Español', sub: 'es', com: 'es' },
+    { name: 'Français', sub: 'fr', com: 'fr' },
+    { name: 'Deutsch', sub: 'de', com: 'de' },
+    { name: 'Русский', sub: 'ru', com: 'ru' }
+  ];
+
+  function currentLang() {
+    for (const l of LANGS) if (l.com === CONFIG.COMMENT_TARGET) return l;
+    return LANGS[0];
+  }
+
+  let langBtn = null;
+  let langMenu = null;
+
+  function paintLang() {
+    if (!langBtn) return;
+    langBtn.textContent = CONFIG.TRANSLATE_COMMENTS ? ('译 · ' + currentLang().name + ' ▴') : '译 · 已关闭';
+  }
+
+  function resetAllComments() {
+    document.querySelectorAll('.ytx-tr').forEach(b => b.remove());
+    document.querySelectorAll('ytd-comment-view-model #content-text, ytd-comment-thread-renderer #content-text')
+      .forEach(n => {
+        delete n.dataset.ytxDone;
+        delete n.dataset.ytxObs;
+        n.classList.remove('ytx-tr-host');
+        delete n.dataset.ytxKey;   // 让下次扫描重新识别
+      });
+    scan();
+  }
+
+  function refreshCaptions() {
+    const btn = document.querySelector('.ytp-subtitles-button');
+    if (!btn || btn.getAttribute('aria-pressed') !== 'true') return;
+    btn.click();                                   // 关一次，强制重新拉字幕
+    setTimeout(() => { if (btn.getAttribute('aria-pressed') !== 'true') btn.click(); }, 450);
+  }
+
+  function applyLang(lang) {
+    CONFIG.TARGET = lang.sub;
+    CONFIG.COMMENT_TARGET = lang.com;
+    try { localStorage.setItem('ytx-lang', lang.com); } catch (e) {}
+    CONFIG.TRANSLATE_COMMENTS = true;
+    try { localStorage.setItem('ytx-tr-on', '1'); } catch (e) {}
+    paintLang();
+    resetAllComments();
+    refreshCaptions();
+    log('切换语言', lang.name);
+  }
+
+  function toggleComments() {
+    CONFIG.TRANSLATE_COMMENTS = !CONFIG.TRANSLATE_COMMENTS;
+    try { localStorage.setItem('ytx-tr-on', CONFIG.TRANSLATE_COMMENTS ? '1' : '0'); } catch (e) {}
+    paintLang();
+    if (!CONFIG.TRANSLATE_COMMENTS) {
+      document.querySelectorAll('.ytx-tr').forEach(b => { b.style.display = 'none'; });
+      document.querySelectorAll('ytd-comment-view-model #content-text, ytd-comment-thread-renderer #content-text')
+        .forEach(n => n.classList.remove('ytx-tr-host'));
+    } else {
+      resetAllComments();
+    }
+  }
+
+  function fillLangMenu() {
+    while (langMenu.firstChild) langMenu.removeChild(langMenu.firstChild);
+    for (const lang of LANGS) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'ytx-item';
+      item.textContent = lang.name;
+      if (CONFIG.TRANSLATE_COMMENTS && lang.com === CONFIG.COMMENT_TARGET) item.dataset.current = '1';
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        applyLang(lang);
+        langMenu.style.display = 'none';
+      });
+      langMenu.appendChild(item);
+    }
+    const sep = document.createElement('div');
+    sep.className = 'ytx-sep';
+    langMenu.appendChild(sep);
+    const off = document.createElement('button');
+    off.type = 'button';
+    off.className = 'ytx-item';
+    off.textContent = CONFIG.TRANSLATE_COMMENTS ? '关闭评论翻译' : '开启评论翻译';
+    off.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleComments();
+      langMenu.style.display = 'none';
+    });
+    langMenu.appendChild(off);
+  }
+
+  function makeToggle() {
+    if (document.getElementById('ytx-toggle') || !document.body) return;
+    try {
+      const savedLang = localStorage.getItem('ytx-lang');
+      const hit = LANGS.find(l => l.com === savedLang);
+      if (hit) { CONFIG.TARGET = hit.sub; CONFIG.COMMENT_TARGET = hit.com; }
+    } catch (e) { /* 忽略 */ }
+    langMenu = document.createElement('div');
+    langMenu.id = 'ytx-menu';
+    langMenu.style.display = 'none';
+    langBtn = document.createElement('button');
+    langBtn.id = 'ytx-toggle';
+    langBtn.type = 'button';
+    paintLang();
+
+    langBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (langMenu.style.display === 'block') { langMenu.style.display = 'none'; return; }
+      fillLangMenu();
+      langMenu.style.display = 'block';
+    });
+    document.addEventListener('click', (e) => {
+      if (!langMenu || langMenu.style.display !== 'block') return;
+      if (e.target === langBtn || langMenu.contains(e.target)) return;
+      langMenu.style.display = 'none';
+    }, true);
+
+    document.body.appendChild(langMenu);
+    document.body.appendChild(langBtn);
+  }
+
+  /* ============ 3. Shorts 字幕位置：固定底部 + 拖动记忆 ============ */
+
+  const CAP_POS_KEY = 'ytx-cap-bottom';
+
+  function capBottomPct() {
+    try {
+      const v = parseFloat(localStorage.getItem(CAP_POS_KEY));
+      return isFinite(v) ? Math.min(80, Math.max(2, v)) : 14;
+    } catch (e) { return 14; }
+  }
+
+  function setCapBottom(pct) {
+    const player = document.getElementById('shorts-player');
+    if (player) player.style.setProperty('--ytx-cap-bottom', pct + '%');
+  }
+
+  let capDrag = null;
+
+  function capPointerDown(e) {
+    const win = e.target && e.target.closest ? e.target.closest('.caption-window') : null;
+    if (!win || !location.pathname.startsWith('/shorts')) return;
+    const player = document.getElementById('shorts-player');
+    if (!player || !player.contains(win)) return;
+    const rect = player.getBoundingClientRect();
+    if (!rect.height) return;
+    capDrag = { startY: e.clientY, startBottom: capBottomPct(), height: rect.height, value: null };
+    setCapBottom(capDrag.startBottom);
+    document.addEventListener('pointermove', capPointerMove, true);
+    document.addEventListener('pointerup', capPointerUp, true);
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  function capPointerMove(e) {
+    if (!capDrag) return;
+    const delta = (capDrag.startY - e.clientY) / capDrag.height * 100;
+    const v = Math.min(80, Math.max(2, capDrag.startBottom + delta));
+    capDrag.value = v;
+    setCapBottom(v.toFixed(1));
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  function capPointerUp() {
+    if (!capDrag) return;
+    if (capDrag.value !== null) {
+      try { localStorage.setItem(CAP_POS_KEY, capDrag.value.toFixed(1)); } catch (e) {}
+      log('记住字幕位置', capDrag.value.toFixed(1) + '%');
+    }
+    document.removeEventListener('pointermove', capPointerMove, true);
+    document.removeEventListener('pointerup', capPointerUp, true);
+    capDrag = null;
+  }
+
+  function initShortsCaption() {
+    if (!location.pathname.startsWith('/shorts')) return;
+    const player = document.getElementById('shorts-player');
+    if (!player) return;
+    setCapBottom(capBottomPct());
+    return;
+  }
+
+  function boot() {
+    injectStyle();
+    document.addEventListener('pointerdown', capPointerDown, true);
+    makeToggle();
+    initShortsCaption();
+    scan();
+    const mo = new MutationObserver(() => {
+      if (scanTimer) return;
+      scanTimer = setTimeout(() => { scanTimer = null; scan(); }, 400);
+    });
+    mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  }
+
+  if (document.body) boot();
+  else document.addEventListener('DOMContentLoaded', boot, { once: true });
+  document.addEventListener('yt-navigate-finish', () => setTimeout(scan, 300), true);
+  document.addEventListener('yt-navigate-finish', () => setTimeout(initShortsCaption, 500), true);
+  setInterval(initShortsCaption, 1500);
+})();
