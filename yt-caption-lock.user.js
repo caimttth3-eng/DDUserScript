@@ -3,9 +3,9 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.4.4
-// @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
-// @description:en  On YouTube captions open automatically and stay in the language you picked - browser settings or a VPN won't make the translation jump around; comments are translated with the original greyed out next to them, and Shorts captions can be dragged out of the way. On TikTok comments are translated too while the side panel stays on Comments, so scrolling to the next video won't switch it to For You; a floating button switches between 9 languages or turns translation off
+// @version      2.5.0
+// @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容可一键按 16:9 放大；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
+// @description:en  On YouTube captions open automatically and stay in the language you picked - browser settings or a VPN won't make the translation jump around; comments are translated with the original greyed out next to them, Shorts captions can be dragged out of the way and wide videos can be shown at full 16:9 with one click. On TikTok comments are translated too while the side panel stays on Comments, so scrolling to the next video won't switch it to For You; a floating button switches between 9 languages or turns translation off
 // @author       caimttth3-eng
 // @license      MIT
 // @homepageURL  https://github.com/caimttth3-eng/DDUserScript
@@ -31,6 +31,8 @@
  *
  * Shorts 字幕位置：默认贴画面底部 14%，按住字幕上下拖动即可调位置，松手自动记住；
  * 想重置就删掉 localStorage 里的 ytx-cap-bottom。
+ * Shorts 16:9 放大：横屏视频被硬填充进 9:16 时，点右上角「16:9」按钮按 16:9 完整显示，
+ * 上下自动铺黑边，再点一次还原；滑到下一条会自己退出，只对当前这条生效。
  */
 (function () {
   'use strict';
@@ -329,6 +331,32 @@
         transform: translateX(-50%) !important;
         margin: 0 !important;
         transition: none !important;
+      }
+      /* Shorts：手动 16:9 放大 */
+      #ytx-wide-btn {
+        position: fixed; right: 14px; top: 76px; z-index: 2147483005;
+        padding: 6px 10px; border-radius: 16px; cursor: pointer; display: none;
+        font-size: 12px; line-height: 1; font-family: inherit;
+        color: #ddd; background: rgba(32,32,32,.82);
+        border: 1px solid rgba(255,255,255,.18);
+        opacity: .78;
+      }
+      #ytx-wide-btn:hover { opacity: 1; }
+      #ytx-wide-btn[data-on="1"] {
+        color: ${PLAT.accent}; border-color: rgba(${PLAT.accentRgb},.6);
+        background: rgba(20,30,45,.9); opacity: 1;
+      }
+      body.ytx-shorts #ytx-wide-btn { display: block; }
+      #ytx-wide-mask {
+        position: fixed; inset: 0; background: #000; z-index: 2147483002;
+        pointer-events: none;
+      }
+      body.ytx-wide #shorts-player .caption-window {
+        position: fixed !important;
+        top: auto !important;
+        bottom: var(--ytx-wide-bottom, 24px) !important;
+        z-index: 2147483004 !important;
+        max-width: calc(100vw - 32px) !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -828,7 +856,106 @@
       capDrag = null;
     }
 
+    /* ---- Shorts 手动 16:9 放大：横屏内容被硬填充成 9:16 时，点按钮按 16:9 完整显示 ---- */
+    const WIDE = { on: false, video: null, prevCss: '', timer: 0 };
+
+    function currentShortsVideo() {
+      const player = document.getElementById('shorts-player');
+      if (!player) return null;
+      let best = null, bestArea = 0;
+      const vs = player.querySelectorAll('video');
+      for (const v of vs) {
+        const r = v.getBoundingClientRect();
+        const area = r.width * r.height;
+        if (r.width > 0 && area > bestArea) { best = v; bestArea = area; }
+      }
+      return best;
+    }
+
+    function applyWideLayout() {
+      if (!WIDE.on || !WIDE.video) return;
+      const W = window.innerWidth, H = window.innerHeight;
+      const h = Math.min(H, W * 9 / 16);
+      const w = h * 16 / 9;
+      const left = (W - w) / 2, top = (H - h) / 2;
+      WIDE.video.style.cssText = WIDE.prevCss +
+        'position:fixed !important;' +
+        'left:' + left + 'px !important;top:' + top + 'px !important;' +
+        'width:' + w + 'px !important;height:' + h + 'px !important;' +
+        'max-width:none !important;max-height:none !important;' +
+        'object-fit:contain !important;transform:none !important;' +
+        'border-radius:0 !important;z-index:2147483003 !important;background:#000 !important;';
+      const bottom = Math.round((H - h) / 2) + 22;
+      document.documentElement.style.setProperty('--ytx-wide-bottom', bottom + 'px');
+    }
+
+    function wideOff() {
+      WIDE.on = false;
+      if (WIDE.timer) { clearInterval(WIDE.timer); WIDE.timer = 0; }
+      if (WIDE.video) { try { WIDE.video.style.cssText = WIDE.prevCss; } catch (e) { /* 忽略 */ } }
+      WIDE.video = null;
+      document.body.classList.remove('ytx-wide');
+      const mask = document.getElementById('ytx-wide-mask');
+      if (mask) mask.remove();
+      document.documentElement.style.removeProperty('--ytx-wide-bottom');
+      const btn = document.getElementById('ytx-wide-btn');
+      if (btn) btn.dataset.on = '0';
+    }
+
+    function wideOn() {
+      const v = currentShortsVideo();
+      if (!v) return false;
+      WIDE.video = v;
+      WIDE.prevCss = v.style.cssText || '';
+      WIDE.on = true;
+      document.body.classList.add('ytx-wide');
+      if (!document.getElementById('ytx-wide-mask')) {
+        const mask = document.createElement('div');
+        mask.id = 'ytx-wide-mask';
+        document.body.appendChild(mask);
+      }
+      applyWideLayout();
+      WIDE.timer = setInterval(function () {
+        if (!location.pathname.startsWith('/shorts')) { wideOff(); return; }
+        if (!WIDE.video || !WIDE.video.isConnected) { wideOff(); return; }
+        // 滑到下一条视频时自动还原，下一条要再点一次
+        if (currentShortsVideo() !== WIDE.video) { wideOff(); return; }
+        applyWideLayout();
+      }, 800);
+      log('16:9 放大：开');
+      return true;
+    }
+
+    function ensureWideBtn() {
+      const onShorts = location.pathname.startsWith('/shorts');
+      const old = document.getElementById('ytx-wide-btn');
+      if (!onShorts) {
+        if (old) old.remove();
+        if (WIDE.on) wideOff();
+        document.body.classList.remove('ytx-shorts');
+        return;
+      }
+      document.body.classList.add('ytx-shorts');
+      let btn = old;
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.id = 'ytx-wide-btn';
+        btn.type = 'button';
+        btn.textContent = '16:9';
+        btn.title = '横屏内容按 16:9 完整显示，再点一次还原';
+        btn.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (WIDE.on) wideOff(); else wideOn();
+          btn.dataset.on = WIDE.on ? '1' : '0';
+        });
+        document.body.appendChild(btn);
+      }
+      btn.dataset.on = WIDE.on ? '1' : '0';
+    }
+
     function initShortsCaption() {
+      ensureWideBtn();
       if (!location.pathname.startsWith('/shorts')) return;
       const player = document.getElementById('shorts-player');
       if (!player) return;
