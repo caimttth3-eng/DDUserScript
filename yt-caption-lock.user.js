@@ -3,9 +3,9 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.5.3
-// @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容点「16:9」后可用底部滑条手动放大（1–2.6×，扣除左侧导航和右侧评论区）；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
-// @description:en  On YouTube captions auto-open in your chosen language and won't jump around because of browser settings or a VPN; comments get translated with the original greyed out, Shorts captions can be dragged aside, and wide videos open at 16:9 with a slider to zoom manually (1-2.6x, sized to the area left of the sidebar and beside the comments). On TikTok comments are translated too and the side panel stays on Comments. A floating button switches 9 languages or turns translation off.
+// @version      2.5.4
+// @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容点「16:9」后可用底部滑条手动放大（1–2.6×，自动避开左侧导航和右侧评论区）；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
+// @description:en  On YouTube captions auto-open in your chosen language and won't jump around because of browser settings or a VPN; comments get translated with the original greyed out, Shorts captions can be dragged aside, and wide videos open at 16:9 with a slider to zoom manually (1-2.6x, fitted to the area left of the sidebar and right of the comment panel). On TikTok comments are translated too and the side panel stays on Comments. A floating button switches 9 languages or turns translation off.
 // @author       caimttth3-eng
 // @license      MIT
 // @homepageURL  https://github.com/caimttth3-eng/DDUserScript
@@ -905,7 +905,21 @@
       return best;
     }
 
-    // 可用区域：扣掉左侧导航和右侧面板，用 Shorts 内容容器的实际矩形来算
+    // 右侧评论面板的左边界：Shorts 桌面布局里评论和播放器并排，可用区必须把它扣掉，不能压到评论上
+    function rightPanelLeft(box) {
+      const sel = '#comments, ytd-comments, ytd-comment-section-renderer, ytd-comments-section-renderer, ytd-engagement-panel-section-list-renderer, #shorts-comments';
+      let edge = 0;
+      document.querySelectorAll(sel).forEach(function (el) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 180 && r.height > 180 &&
+            r.left > box.l + box.w * 0.4 && r.left < box.l + box.w) {
+          if (!edge || r.left < edge) edge = r.left;
+        }
+      });
+      return Math.round(edge);
+    }
+
+    // 可用区域：扣掉左侧导航和右侧评论面板，用 Shorts 内容容器的实际矩形来算
     function shortsArea() {
       const host = document.getElementById('shorts-container') || document.querySelector('ytd-shorts');
       const W = window.innerWidth, H = window.innerHeight;
@@ -918,6 +932,10 @@
           box.w = Math.min(Math.round(r.width), W - box.l);
           box.h = Math.min(Math.round(r.height) || H, H - box.t);
         }
+      }
+      const panel = rightPanelLeft(box);
+      if (panel > 0 && panel - box.l > 260) {
+        box.w = panel - box.l - 8;
       }
       return box;
     }
