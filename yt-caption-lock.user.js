@@ -296,7 +296,7 @@
         vertical-align: 1px;
       }
       #ytx-toggle {
-        position: fixed; right: 14px; bottom: ${PLAT.btnBottom}px; z-index: 2147483000;
+        position: fixed; right: 14px; bottom: ${PLAT.btnBottom}px; z-index: 2147483006;
         padding: 6px 10px; border-radius: 16px; cursor: pointer;
         font-size: 12px; line-height: 1;
         color: #ddd; background: rgba(32,32,32,.82);
@@ -306,7 +306,7 @@
       }
       #ytx-toggle:hover { opacity: 1; }
       #ytx-menu {
-        position: fixed; right: 14px; bottom: ${PLAT.menuBottom}px; z-index: 2147483001;
+        position: fixed; right: 14px; bottom: ${PLAT.menuBottom}px; z-index: 2147483007;
         display: none; min-width: 142px; padding: 6px;
         border-radius: 10px;
         background: rgba(28,28,28,.97);
@@ -348,13 +348,33 @@
       }
       body.ytx-shorts #ytx-wide-btn { display: block; }
       #ytx-wide-mask {
-        position: fixed; inset: 0; background: #000; z-index: 2147483002;
-        pointer-events: none;
+        position: fixed; inset: 0; background: #000;
+        z-index: 2147483002; pointer-events: none;
+      }
+      /* 整层抬到黑幕之上（视频才能显示），再把挡在画面上的标题、按钮、头像隐藏掉 */
+      body.ytx-wide ytd-shorts {
+        position: relative !important;
+        z-index: 2147483003 !important;
+      }
+      body.ytx-wide ytd-shorts * {
+        visibility: hidden !important;
+      }
+      body.ytx-wide #shorts-player video,
+      body.ytx-wide #shorts-player .caption-window {
+        visibility: visible !important;
+      }
+      body.ytx-wide #shorts-player > *:not(.html5-video-container):not(.caption-window),
+      body.ytx-wide #shorts-player .ytp-gradient-top,
+      body.ytx-wide #shorts-player .ytp-gradient-bottom,
+      body.ytx-wide #shorts-player .ytp-chrome-top,
+      body.ytx-wide #shorts-player .ytp-chrome-bottom {
+        display: none !important;
       }
       body.ytx-wide #shorts-player .caption-window {
         position: fixed !important;
         top: auto !important;
         bottom: var(--ytx-wide-bottom, 24px) !important;
+        left: var(--ytx-wide-left, 50%) !important;
         z-index: 2147483004 !important;
         max-width: calc(100vw - 32px) !important;
       }
@@ -857,7 +877,7 @@
     }
 
     /* ---- Shorts 手动 16:9 放大：横屏内容被硬填充成 9:16 时，点按钮按 16:9 完整显示 ---- */
-    const WIDE = { on: false, video: null, prevCss: '', timer: 0 };
+    const WIDE = { on: false, video: null, prevCss: '', timer: 0, offX: null, offY: null, lastW: 0, lastH: 0, parent: null, next: null, src: '' };
 
     function currentShortsVideo() {
       const player = document.getElementById('shorts-player');
@@ -878,26 +898,61 @@
       const h = Math.min(H, W * 9 / 16);
       const w = h * 16 / 9;
       const left = (W - w) / 2, top = (H - h) / 2;
-      WIDE.video.style.cssText = WIDE.prevCss +
-        'position:fixed !important;' +
-        'left:' + left + 'px !important;top:' + top + 'px !important;' +
-        'width:' + w + 'px !important;height:' + h + 'px !important;' +
-        'max-width:none !important;max-height:none !important;' +
-        'object-fit:contain !important;transform:none !important;' +
-        'border-radius:0 !important;z-index:2147483003 !important;background:#000 !important;';
+      if (WIDE.lastW && (WIDE.lastW !== window.innerWidth || WIDE.lastH !== window.innerHeight)) {
+        WIDE.offX = null; WIDE.offY = null;
+      }
+      WIDE.lastW = window.innerWidth; WIDE.lastH = window.innerHeight;
+      // Shorts 的播放器容器会充当 fixed 的包含块，实测有个固定偏移，首次测量后固定使用
+      const first = WIDE.offX === null;
+      const ox = first ? 0 : WIDE.offX, oy = first ? 0 : WIDE.offY;
+      const put = function (dx, dy) {
+        WIDE.video.style.cssText = WIDE.prevCss +
+          'position:fixed !important;' +
+          'left:' + (left - dx).toFixed(2) + 'px !important;top:' + (top - dy).toFixed(2) + 'px !important;' +
+          'width:' + w.toFixed(2) + 'px !important;height:' + h.toFixed(2) + 'px !important;' +
+          'max-width:none !important;max-height:none !important;' +
+          'object-fit:contain !important;transform:none !important;' +
+          'border-radius:0 !important;z-index:2147483003 !important;background:#000 !important;';
+      };
+      put(ox, oy);
+      if (first) {
+        void WIDE.video.offsetWidth;
+        const r0 = WIDE.video.getBoundingClientRect();
+        WIDE.offX = r0.left - left;
+        WIDE.offY = r0.top - top;
+        put(WIDE.offX, WIDE.offY);
+      }
       const bottom = Math.round((H - h) / 2) + 22;
       document.documentElement.style.setProperty('--ytx-wide-bottom', bottom + 'px');
+      document.documentElement.style.setProperty('--ytx-wide-left', (W / 2 - ox).toFixed(2) + 'px');
+      if (WIDE.offX === null) {
+        requestAnimationFrame(function () {
+          if (!WIDE.on || !WIDE.video) return;
+          const r = WIDE.video.getBoundingClientRect();
+          WIDE.offX = r.left - left;
+          WIDE.offY = r.top - top;
+          applyWideLayout();
+        });
+      }
     }
 
     function wideOff() {
       WIDE.on = false;
       if (WIDE.timer) { clearInterval(WIDE.timer); WIDE.timer = 0; }
-      if (WIDE.video) { try { WIDE.video.style.cssText = WIDE.prevCss; } catch (e) { /* 忽略 */ } }
+      if (WIDE.video) {
+        try { WIDE.video.style.cssText = WIDE.prevCss; } catch (e) { /* 忽略 */ }
+      }
       WIDE.video = null;
+      WIDE.parent = null;
+      WIDE.next = null;
+      WIDE.src = '';
+      WIDE.offX = null;
+      WIDE.offY = null;
       document.body.classList.remove('ytx-wide');
       const mask = document.getElementById('ytx-wide-mask');
       if (mask) mask.remove();
       document.documentElement.style.removeProperty('--ytx-wide-bottom');
+      document.documentElement.style.removeProperty('--ytx-wide-left');
       const btn = document.getElementById('ytx-wide-btn');
       if (btn) btn.dataset.on = '0';
     }
@@ -906,7 +961,12 @@
       const v = currentShortsVideo();
       if (!v) return false;
       WIDE.video = v;
+      WIDE.parent = v.parentElement;
+      WIDE.next = v.nextSibling;
+      WIDE.src = v.currentSrc;
       WIDE.prevCss = v.style.cssText || '';
+      WIDE.offX = null;
+      WIDE.offY = null;
       WIDE.on = true;
       document.body.classList.add('ytx-wide');
       if (!document.getElementById('ytx-wide-mask')) {
@@ -914,12 +974,13 @@
         mask.id = 'ytx-wide-mask';
         document.body.appendChild(mask);
       }
+      // 不移动 video：移动会让平台暂停播放，改用整层抬升 + 隐藏覆盖层
       applyWideLayout();
       WIDE.timer = setInterval(function () {
         if (!location.pathname.startsWith('/shorts')) { wideOff(); return; }
         if (!WIDE.video || !WIDE.video.isConnected) { wideOff(); return; }
-        // 滑到下一条视频时自动还原，下一条要再点一次
-        if (currentShortsVideo() !== WIDE.video) { wideOff(); return; }
+        // 滑到下一条（换片源）时自动还原，下一条要再点一次
+        if (WIDE.video.currentSrc !== WIDE.src) { wideOff(); return; }
         applyWideLayout();
       }, 800);
       log('16:9 放大：开');
@@ -962,7 +1023,7 @@
       setCapBottom(capBottomPct());
     }
 
-    window.__ytxShorts = { init: initShortsCaption, down: capPointerDown };
+    window.__ytxShorts = { init: initShortsCaption, down: capPointerDown, off: wideOff };
     document.addEventListener('pointerdown', capPointerDown, true);
     setInterval(initShortsCaption, 1500);
   }
@@ -991,6 +1052,11 @@
 
   if (!IS_TT) {
     document.addEventListener('yt-navigate-finish', () => setTimeout(scan, 300), true);
-    document.addEventListener('yt-navigate-finish', () => setTimeout(() => window.__ytxShorts && window.__ytxShorts.init(), 500), true);
+    // 切到下一条 Shorts 时 URL 会变，借此退出 16:9 模式，避免沿用旧视频的定位
+    document.addEventListener('yt-navigate-finish', () => setTimeout(() => {
+      if (!window.__ytxShorts) return;
+      window.__ytxShorts.off();
+      window.__ytxShorts.init();
+    }, 500), true);
   }
 })();
