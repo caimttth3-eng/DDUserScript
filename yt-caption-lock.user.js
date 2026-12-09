@@ -5,7 +5,7 @@
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
 // @version      2.5.0
 // @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容可一键按 16:9 放大；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
-// @description:en  On YouTube captions open automatically and stay in the language you picked - browser settings or a VPN won't make the translation jump around; comments are translated with the original greyed out next to them, Shorts captions can be dragged out of the way and wide videos can be shown at full 16:9 with one click. On TikTok comments are translated too while the side panel stays on Comments, so scrolling to the next video won't switch it to For You; a floating button switches between 9 languages or turns translation off
+// @description:en  On YouTube captions auto-open in your chosen language and won't jump around because of browser settings or a VPN; comments get translated with the original greyed out, Shorts captions can be dragged aside, and wide videos can be shown at full 16:9 in one click. On TikTok comments are translated too and the side panel stays on Comments. A floating button switches 9 languages or turns translation off.
 // @author       caimttth3-eng
 // @license      MIT
 // @homepageURL  https://github.com/caimttth3-eng/DDUserScript
