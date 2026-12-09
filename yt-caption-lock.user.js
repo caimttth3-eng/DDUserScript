@@ -3,7 +3,7 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.5.4
+// @version      2.5.5
 // @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容点「16:9」后可用底部滑条手动放大（1–2.6×，自动避开左侧导航和右侧评论区）；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
 // @description:en  On YouTube captions auto-open in your chosen language and won't jump around because of browser settings or a VPN; comments get translated with the original greyed out, Shorts captions can be dragged aside, and wide videos open at 16:9 with a slider to zoom manually (1-2.6x, fitted to the area left of the sidebar and right of the comment panel). On TikTok comments are translated too and the side panel stays on Comments. A floating button switches 9 languages or turns translation off.
 // @author       caimttth3-eng
@@ -373,15 +373,6 @@
       body.ytx-wide #reel-overlay-container,
       body.ytx-wide ytd-reel-player-overlay-renderer-cow {
         visibility: hidden !important;
-      }
-      /* 播放器内其它层只做透明处理，不能 display:none —— 那会让播放器塌成 0 尺寸，视频跟着消失 */
-      body.ytx-wide #shorts-player > * {
-        visibility: hidden !important;
-      }
-      body.ytx-wide #shorts-player > .html5-video-container,
-      body.ytx-wide #shorts-player > .html5-video-container *,
-      body.ytx-wide #shorts-player .caption-window {
-        visibility: visible !important;
       }
       body.ytx-wide #shorts-player .caption-window {
         position: fixed !important;
