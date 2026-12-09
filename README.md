@@ -104,12 +104,13 @@
 
 - **文件**：[yt-caption-lock.user.js](./yt-caption-lock.user.js)
 - **站点**：YouTube（www.youtube.com / m.youtube.com）、TikTok（www.tiktok.com）
-- **最新版本**：2.5.1
+- **最新版本**：2.5.2
 - **Greasy Fork**：https://greasyfork.org/zh-CN/scripts/609809
-- **Release**：https://github.com/caimttth3-eng/DDUserScript/releases/tag/yt-caption-lock-v2.5.1
+- **Release**：https://github.com/caimttth3-eng/DDUserScript/releases/tag/yt-caption-lock-v2.5.2
 - 字幕：劫持 `/api/timedtext` 注入 `tlang`，换集自动续翻，不用点 CC
 - 评论：自动展开长评论再翻译，译文独立成块、原文变灰，本地缓存 2000 条，中文跳过
 - Shorts：字幕钉在画面底部 14%，按住上下拖动并记住位置
+- Shorts 16:9：横屏内容点「16:9」后按可用区（扣掉左侧导航和右侧评论区）铺开，底部滑条手动调 0.6–2.6 倍，1× 正好铺满宽度，滑到下一条自动还原
 - TikTok：同一套评论翻译，文本取 comment-level-1，桌面端点开右侧评论图标后生效
 - 锁定：刷下一个视频时右侧面板钉在「评论」，不跳「猜你喜欢」，菜单里可开关
 - 面板：右下角悬浮按钮切换 9 种语言，或一键关闭评论翻译
