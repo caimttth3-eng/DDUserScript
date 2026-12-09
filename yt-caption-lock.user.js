@@ -3,9 +3,9 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.5.1
-// @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容可一键按 16:9 放大；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
-// @description:en  On YouTube captions auto-open in your chosen language and won't jump around because of browser settings or a VPN; comments get translated with the original greyed out, Shorts captions can be dragged aside, and wide videos can be shown at full 16:9 in one click. On TikTok comments are translated too and the side panel stays on Comments. A floating button switches 9 languages or turns translation off.
+// @version      2.5.2
+// @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容点「16:9」后可用底部滑条手动放大（0.6–2.6×，扣除左侧导航和右侧评论区）；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
+// @description:en  On YouTube captions auto-open in your chosen language and won't jump around because of browser settings or a VPN; comments get translated with the original greyed out, Shorts captions can be dragged aside, and wide videos open at 16:9 with a slider to zoom manually (0.6-2.6x, sized to the area left of the sidebar and beside the comments). On TikTok comments are translated too and the side panel stays on Comments. A floating button switches 9 languages or turns translation off.
 // @author       caimttth3-eng
 // @license      MIT
 // @homepageURL  https://github.com/caimttth3-eng/DDUserScript
@@ -31,8 +31,9 @@
  *
  * Shorts 字幕位置：默认贴画面底部 14%，按住字幕上下拖动即可调位置，松手自动记住；
  * 想重置就删掉 localStorage 里的 ytx-cap-bottom。
- * Shorts 16:9 放大：横屏视频被硬填充进 9:16 时，点右上角「16:9」按钮按 16:9 完整显示，
- * 上下自动铺黑边，再点一次还原；滑到下一条会自己退出，只对当前这条生效。
+ * Shorts 16:9 放大：横屏视频被硬填充进 9:16 时，点右上角「16:9」按钮，
+ * 画面按可用区（扣掉左侧导航和右侧评论区）铺开，底部滑条可手动调 0.6–2.6 倍，
+ * 拖到 1× 正好铺满宽度、超过 1× 继续裁切放大；再点一次还原，滑到下一条自己退出。
  */
 (function () {
   'use strict';
@@ -347,6 +348,19 @@
         background: rgba(20,30,45,.9); opacity: 1;
       }
       body.ytx-shorts #ytx-wide-btn { display: block; }
+      #ytx-wide-bar {
+        position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%);
+        z-index: 2147483006; display: none; align-items: center; gap: 8px;
+        padding: 6px 10px; border-radius: 18px;
+        background: rgba(20,20,20,.88); border: 1px solid rgba(255,255,255,.16);
+        color: #ddd; font-size: 12px; font-family: inherit;
+        box-shadow: 0 4px 18px rgba(0,0,0,.45);
+      }
+      body.ytx-wide #ytx-wide-bar { display: flex; }
+      #ytx-wide-range {
+        width: 170px; accent-color: ${PLAT.accent}; cursor: pointer;
+      }
+      #ytx-wide-val { min-width: 32px; text-align: right; color: ${PLAT.accent}; }
       #ytx-wide-mask {
         position: fixed; inset: 0; background: #000;
         z-index: 2147483002; pointer-events: none;
@@ -356,19 +370,18 @@
         position: relative !important;
         z-index: 2147483003 !important;
       }
-      body.ytx-wide ytd-shorts * {
+      body.ytx-wide #reel-overlay-container,
+      body.ytx-wide ytd-reel-player-overlay-renderer-cow {
         visibility: hidden !important;
       }
-      body.ytx-wide #shorts-player video,
+      /* 播放器内其它层只做透明处理，不能 display:none —— 那会让播放器塌成 0 尺寸，视频跟着消失 */
+      body.ytx-wide #shorts-player > * {
+        visibility: hidden !important;
+      }
+      body.ytx-wide #shorts-player > .html5-video-container,
+      body.ytx-wide #shorts-player > .html5-video-container *,
       body.ytx-wide #shorts-player .caption-window {
         visibility: visible !important;
-      }
-      body.ytx-wide #shorts-player > *:not(.html5-video-container):not(.caption-window),
-      body.ytx-wide #shorts-player .ytp-gradient-top,
-      body.ytx-wide #shorts-player .ytp-gradient-bottom,
-      body.ytx-wide #shorts-player .ytp-chrome-top,
-      body.ytx-wide #shorts-player .ytp-chrome-bottom {
-        display: none !important;
       }
       body.ytx-wide #shorts-player .caption-window {
         position: fixed !important;
@@ -877,7 +890,7 @@
     }
 
     /* ---- Shorts 手动 16:9 放大：横屏内容被硬填充成 9:16 时，点按钮按 16:9 完整显示 ---- */
-    const WIDE = { on: false, video: null, prevCss: '', timer: 0, offX: null, offY: null, lastW: 0, lastH: 0, parent: null, next: null, src: '' };
+    const WIDE = { on: false, video: null, prevCss: '', timer: 0, base: null, lastW: 0, lastH: 0, parent: null, next: null, src: '', scale: 1, pc: null, pcOverflow: '', sp: null, spCss: '' };
 
     function currentShortsVideo() {
       const player = document.getElementById('shorts-player');
@@ -892,48 +905,57 @@
       return best;
     }
 
+    // 可用区域：扣掉左侧导航和右侧面板，用 Shorts 内容容器的实际矩形来算
+    function shortsArea() {
+      const host = document.getElementById('shorts-container') || document.querySelector('ytd-shorts');
+      const W = window.innerWidth, H = window.innerHeight;
+      const box = { l: 0, t: 0, w: W, h: H };
+      if (host) {
+        const r = host.getBoundingClientRect();
+        if (r.width > 120 && r.height > 120) {
+          box.l = Math.max(0, Math.round(r.left));
+          box.t = Math.max(0, Math.round(r.top));
+          box.w = Math.min(Math.round(r.width), W - box.l);
+          box.h = Math.min(Math.round(r.height) || H, H - box.t);
+        }
+      }
+      return box;
+    }
+
     function applyWideLayout() {
       if (!WIDE.on || !WIDE.video) return;
       const W = window.innerWidth, H = window.innerHeight;
-      const h = Math.min(H, W * 9 / 16);
-      const w = h * 16 / 9;
-      const left = (W - w) / 2, top = (H - h) / 2;
-      if (WIDE.lastW && (WIDE.lastW !== window.innerWidth || WIDE.lastH !== window.innerHeight)) {
-        WIDE.offX = null; WIDE.offY = null;
+      const area = shortsArea();
+      const s = WIDE.scale || 1;
+      const v = WIDE.video;
+      // 先去掉自己加的变换量一次真实尺寸，再按「可用区宽度 × 倍数」换算放大比例
+      v.style.transform = 'none';
+      const r = v.getBoundingClientRect();
+      if (r.width > 20 && r.height > 20) {
+        WIDE.base = { l: r.left, t: r.top, w: r.width, h: r.height };
       }
-      WIDE.lastW = window.innerWidth; WIDE.lastH = window.innerHeight;
-      // Shorts 的播放器容器会充当 fixed 的包含块，实测有个固定偏移，首次测量后固定使用
-      const first = WIDE.offX === null;
-      const ox = first ? 0 : WIDE.offX, oy = first ? 0 : WIDE.offY;
-      const put = function (dx, dy) {
-        WIDE.video.style.cssText = WIDE.prevCss +
-          'position:fixed !important;' +
-          'left:' + (left - dx).toFixed(2) + 'px !important;top:' + (top - dy).toFixed(2) + 'px !important;' +
-          'width:' + w.toFixed(2) + 'px !important;height:' + h.toFixed(2) + 'px !important;' +
-          'max-width:none !important;max-height:none !important;' +
-          'object-fit:cover !important;transform:none !important;' +
-          'border-radius:0 !important;z-index:2147483003 !important;background:#000 !important;';
-      };
-      put(ox, oy);
-      if (first) {
-        void WIDE.video.offsetWidth;
-        const r0 = WIDE.video.getBoundingClientRect();
-        WIDE.offX = r0.left - left;
-        WIDE.offY = r0.top - top;
-        put(WIDE.offX, WIDE.offY);
+      const base = WIDE.base;
+      if (!base) return;
+      const k = Math.max(0.5, (area.w / base.w) * s);
+      const cx = area.l + area.w / 2, cy = area.t + area.h / 2;
+      const dx = cx - (base.l + base.w / 2), dy = cy - (base.t + base.h / 2);
+      v.style.cssText = WIDE.prevCss +
+        'transform-origin:center center !important;' +
+        'transform:translate(' + dx.toFixed(2) + 'px,' + dy.toFixed(2) + 'px) scale(' + k.toFixed(3) + ') !important;' +
+        'object-fit:cover !important;max-width:none !important;max-height:none !important;' +
+        'border-radius:0 !important;background:#000 !important;';
+      // 黑幕只铺在可用区，左右菜单和评论区保持原样可见
+      const mask = document.getElementById('ytx-wide-mask');
+      if (mask) {
+        mask.style.left = area.l + 'px';
+        mask.style.top = area.t + 'px';
+        mask.style.width = area.w + 'px';
+        mask.style.height = area.h + 'px';
       }
-      const bottom = Math.round((H - h) / 2) + 22;
-      document.documentElement.style.setProperty('--ytx-wide-bottom', bottom + 'px');
-      document.documentElement.style.setProperty('--ytx-wide-left', (W / 2 - ox).toFixed(2) + 'px');
-      if (WIDE.offX === null) {
-        requestAnimationFrame(function () {
-          if (!WIDE.on || !WIDE.video) return;
-          const r = WIDE.video.getBoundingClientRect();
-          WIDE.offX = r.left - left;
-          WIDE.offY = r.top - top;
-          applyWideLayout();
-        });
-      }
+      document.documentElement.style.setProperty('--ytx-wide-bottom', Math.max(16, Math.round(H - (area.t + area.h)) + 18) + 'px');
+      document.documentElement.style.setProperty('--ytx-wide-left', Math.round(area.l + area.w / 2) + 'px');
+      const bar = document.getElementById('ytx-wide-bar');
+      if (bar) bar.style.left = Math.round(area.l + area.w / 2) + 'px';
     }
 
     function wideOff() {
@@ -942,12 +964,20 @@
       if (WIDE.video) {
         try { WIDE.video.style.cssText = WIDE.prevCss; } catch (e) { /* 忽略 */ }
       }
+      if (WIDE.pc) {
+        try { WIDE.pc.style.overflow = WIDE.pcOverflow || ''; } catch (e) { /* 忽略 */ }
+      }
+      if (WIDE.sp) {
+        try { WIDE.sp.style.cssText = WIDE.spCss || ''; } catch (e) { /* 忽略 */ }
+      }
       WIDE.video = null;
       WIDE.parent = null;
       WIDE.next = null;
       WIDE.src = '';
-      WIDE.offX = null;
-      WIDE.offY = null;
+      WIDE.scale = 1;
+      WIDE.base = null;
+      WIDE.pc = null;
+      WIDE.sp = null;
       document.body.classList.remove('ytx-wide');
       const mask = document.getElementById('ytx-wide-mask');
       if (mask) mask.remove();
@@ -955,6 +985,34 @@
       document.documentElement.style.removeProperty('--ytx-wide-left');
       const btn = document.getElementById('ytx-wide-btn');
       if (btn) btn.dataset.on = '0';
+    }
+
+    function ensureWideBar() {
+      if (document.getElementById('ytx-wide-bar')) return;
+      const bar = document.createElement('div');
+      bar.id = 'ytx-wide-bar';
+      const range = document.createElement('input');
+      range.id = 'ytx-wide-range';
+      range.type = 'range';
+      range.min = '0.6';
+      range.max = '2.6';
+      range.step = '0.05';
+      range.value = '1';
+      const val = document.createElement('span');
+      val.id = 'ytx-wide-val';
+      val.textContent = '1×';
+      range.addEventListener('input', function () {
+        const v = Math.max(0.6, Math.min(2.6, parseFloat(range.value) || 1));
+        WIDE.scale = v;
+        val.textContent = (Math.round(v * 100) / 100).toFixed(2).replace(/0+$/, '').replace(/\.$/, '') + '×';
+        applyWideLayout();
+      });
+      // 拖动时别让事件冒到 Shorts 的手势层（只挡冒泡，不挡控件本身）
+      bar.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+      bar.addEventListener('click', function (e) { e.stopPropagation(); });
+      bar.appendChild(range);
+      bar.appendChild(val);
+      document.body.appendChild(bar);
     }
 
     function wideOn() {
@@ -965,16 +1023,31 @@
       WIDE.next = v.nextSibling;
       WIDE.src = v.currentSrc;
       WIDE.prevCss = v.style.cssText || '';
-      WIDE.offX = null;
-      WIDE.offY = null;
+      WIDE.base = null;
+      WIDE.scale = 1;
       WIDE.on = true;
+      // 放开播放器容器的裁剪，放大的画面才能铺到整个可用区（超出可用区的部分由 Shorts 容器裁掉）
+      WIDE.pc = document.getElementById('player-container');
+      WIDE.pcOverflow = WIDE.pc ? (WIDE.pc.style.overflow || '') : '';
+      if (WIDE.pc) WIDE.pc.style.overflow = 'visible';
+      WIDE.sp = document.getElementById('shorts-player');
+      WIDE.spCss = WIDE.sp ? (WIDE.sp.style.cssText || '') : '';
+      if (WIDE.sp) {
+        WIDE.sp.style.position = 'relative';
+        WIDE.sp.style.overflow = 'visible';
+        WIDE.sp.style.zIndex = '2147483003';
+      }
+      ensureWideBar();
+      const range = document.getElementById('ytx-wide-range');
+      if (range) range.value = '1';
+      const valEl = document.getElementById('ytx-wide-val');
+      if (valEl) valEl.textContent = '1×';
       document.body.classList.add('ytx-wide');
       if (!document.getElementById('ytx-wide-mask')) {
         const mask = document.createElement('div');
         mask.id = 'ytx-wide-mask';
         document.body.appendChild(mask);
       }
-      // 不移动 video：移动会让平台暂停播放，改用整层抬升 + 隐藏覆盖层
       applyWideLayout();
       WIDE.timer = setInterval(function () {
         if (!location.pathname.startsWith('/shorts')) { wideOff(); return; }
