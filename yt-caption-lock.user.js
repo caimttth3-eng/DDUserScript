@@ -3,7 +3,7 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.5.7
+// @version      2.5.8
 // @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容点「16:9」后可用底部滑条手动放大（1–2.6×，自动避开左侧导航和右侧评论区，进出全屏后仍然对准当前这条）；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
 // @description:en  On YouTube captions auto-open in your language and stay put; comments are translated with originals greyed out; Shorts captions can be dragged aside; wide videos get a 16:9 button plus a manual 1-2.6x slider that fits left of the sidebar and right of the comments and holds after fullscreen. On TikTok comments are translated too and the side panel stays on Comments. A floating button switches 9 languages or turns translation off.
 // @author       caimttth3-eng
@@ -363,7 +363,7 @@
       #ytx-wide-val { min-width: 32px; text-align: right; color: ${PLAT.accent}; }
       #ytx-wide-mask {
         position: fixed; inset: 0; background: #000;
-        z-index: 2147483002; pointer-events: none;
+        z-index: 1; pointer-events: none;
       }
       /* 整层抬到黑幕之上（视频才能显示），再把挡在画面上的标题、按钮、头像隐藏掉 */
       body.ytx-wide ytd-shorts {
@@ -881,7 +881,7 @@
     }
 
     /* ---- Shorts 手动 16:9 放大：横屏内容被硬填充成 9:16 时，点按钮按 16:9 完整显示 ---- */
-    const WIDE = { on: false, video: null, prevCss: '', timer: 0, base: null, lastW: 0, lastH: 0, parent: null, next: null, src: '', scale: 1, pc: null, pcOverflow: '', sp: null, spCss: '', stage: null, stageCss: '' };
+    const WIDE = { on: false, video: null, prevCss: '', timer: 0, base: null, applied: null, tfString: '', parent: null, next: null, src: '', scale: 1, pc: null, pcOverflow: '', sp: null, spCss: '', stage: null, stageCss: '', path: '' };
 
     // 页面上同时挂着多个 reel（当前条 + 预加载条），必须挑视口里那一条，不能按自身面积挑
     function viewScore(r) {
@@ -923,23 +923,29 @@
       return Math.round(edge);
     }
 
-    // 可用区域：扣掉左侧导航和右侧评论面板，用 Shorts 内容容器的实际矩形来算
-    function shortsArea() {
-      const host = document.getElementById('shorts-container') || document.querySelector('ytd-shorts');
+    // 可用区域：Shorts 容器（视口内的 shorts 区域）扣掉右侧评论面板；容器缺失时才退到当前播放器列
+    function shortsArea(stage) {
       const W = window.innerWidth, H = window.innerHeight;
       const box = { l: 0, t: 0, w: W, h: H };
+      let rect = null;
+      const host = document.getElementById('shorts-container') || document.querySelector('ytd-shorts');
       if (host) {
         const r = host.getBoundingClientRect();
-        if (r.width > 120 && r.height > 120) {
-          box.l = Math.max(0, Math.round(r.left));
-          box.t = Math.max(0, Math.round(r.top));
-          box.w = Math.min(Math.round(r.width), W - box.l);
-          box.h = Math.min(Math.round(r.height) || H, H - box.t);
-        }
+        if (r.width > 120 && r.height > 120) rect = r;
+      }
+      if (!rect && stage && stage.parentElement) {
+        const pr = stage.parentElement.getBoundingClientRect();
+        if (pr.width > 120 && pr.height > 120) rect = pr;
+      }
+      if (rect) {
+        box.l = Math.max(0, Math.round(rect.left));
+        box.t = Math.max(0, Math.round(rect.top));
+        box.w = Math.min(Math.round(rect.width), W - box.l);
+        box.h = Math.min(Math.round(rect.height) || H, H - box.t);
       }
       const panel = rightPanelLeft(box);
       if (panel > 0 && panel - box.l > 260) {
-        box.w = panel - box.l - 8;
+        box.w = Math.min(box.w, panel - box.l - 8);
       }
       return box;
     }
@@ -973,39 +979,74 @@
       return null;
     }
 
+    // 从「已经缩放的状态」反推未缩放的基准矩形：不用把 transform 摘掉，所以不会闪
+    function measureBase(stage) {
+      const w = stage.offsetWidth, h = stage.offsetHeight;
+      if (w < 20 || h < 20) return null;
+      const r = stage.getBoundingClientRect();
+      let a = WIDE.applied;
+      // transform 被平台改掉过，缓存就不可信了
+      if (a && stage.style.transform !== WIDE.tfString) a = null;
+      if (a) {
+        return {
+          l: r.left - a.dx - (w * (1 - a.k)) / 2,
+          t: r.top - a.dy - (h * (1 - a.k)) / 2,
+          w: w,
+          h: h
+        };
+      }
+      const keep = stage.style.transform;
+      stage.style.transform = 'none';
+      const r2 = stage.getBoundingClientRect();
+      stage.style.transform = keep;
+      if (r2.width < 20 || r2.height < 20) return null;
+      return { l: r2.left, t: r2.top, w: r2.width, h: r2.height };
+    }
+
     function applyWideLayout(force) {
       if (!WIDE.on) return;
       const W = window.innerWidth, H = window.innerHeight;
-      const area = shortsArea();
       const s = WIDE.scale || 1;
       let stage = WIDE.stage;
       if (!stage || !stage.isConnected) {
         stage = WIDE.stage = currentReel();
-        WIDE.base = null;
+        WIDE.applied = null;
         WIDE.stageCss = stage ? (stage.getAttribute('style') || '') : '';
-        force = true;
       }
       if (!stage) return;
-      // 只在进全屏/窗口尺寸变化/换元素时重测，平时沿用缓存的基准尺寸：
-      // 每 800ms 把 transform 摘掉一次会让画面抖一下，全屏后更明显
-      if (force || WIDE.lastW !== W || WIDE.lastH !== H || !WIDE.base) {
-        WIDE.lastW = W; WIDE.lastH = H;
-        const keep = stage.style.transform;
-        stage.style.transform = 'none';
-        const r = stage.getBoundingClientRect();
-        stage.style.transform = keep;
-        if (r.width > 20 && r.height > 20) {
-          WIDE.base = { l: r.left, t: r.top, w: r.width, h: r.height };
+      // 换了 video 元素（全屏重建、换条）就换成它所在的那一条
+      const liveVideo = currentShortsVideo();
+      if (liveVideo) WIDE.video = liveVideo;
+      if (liveVideo && !stage.contains(liveVideo)) {
+        const reel = currentReel();
+        if (reel && reel !== stage) {
+          stage = WIDE.stage = reel;
+          WIDE.applied = null;
+          WIDE.stageCss = stage.getAttribute('style') || '';
         }
       }
-      const base = WIDE.base;
+      // 每帧从当前 rect 反推「未缩放时的基准矩形」：
+      // 打开/收起评论区、拉导航、F11 改视口都会让画面挪位，缓存一次就永远错下去
+      // 平台在进全屏时会把播放器层的样式重写一遍（position/overflow/z-index 全丢），每帧补回来
+      if (!WIDE.sp || !WIDE.sp.isConnected) WIDE.sp = document.getElementById('shorts-player');
+      if (WIDE.sp) {
+        WIDE.sp.style.position = 'relative';
+        WIDE.sp.style.overflow = 'visible';
+        WIDE.sp.style.zIndex = '2147483003';
+      }
+      if (!WIDE.pc || !WIDE.pc.isConnected) WIDE.pc = document.getElementById('player-container');
+      if (WIDE.pc) WIDE.pc.style.overflow = 'visible';
+      const base = measureBase(stage);
       if (!base) return;
+      const area = shortsArea(stage);
       // 1× = 播放器宽度铺满可用区（左右不留黑边），往上继续放大裁切
       const k = Math.max(0.5, (area.w / base.w) * s);
       const cx = area.l + area.w / 2, cy = area.t + area.h / 2;
       const dx = cx - (base.l + base.w / 2), dy = cy - (base.t + base.h / 2);
       stage.style.transformOrigin = 'center center';
       stage.style.transform = 'translate(' + dx.toFixed(2) + 'px,' + dy.toFixed(2) + 'px) scale(' + k.toFixed(3) + ')';
+      WIDE.applied = { dx: dx, dy: dy, k: k };
+      WIDE.tfString = stage.style.transform;
       // 黑幕只铺在可用区，左右菜单和评论区保持原样可见
       const mask = document.getElementById('ytx-wide-mask');
       if (mask) {
@@ -1023,9 +1064,6 @@
     function wideOff() {
       WIDE.on = false;
       if (WIDE.timer) { clearInterval(WIDE.timer); WIDE.timer = 0; }
-      if (WIDE.video) {
-        try { WIDE.video.style.cssText = WIDE.prevCss; } catch (e) { /* 忽略 */ }
-      }
       if (WIDE.pc) {
         try { WIDE.pc.style.overflow = WIDE.pcOverflow || ''; } catch (e) { /* 忽略 */ }
       }
@@ -1041,6 +1079,8 @@
       WIDE.src = '';
       WIDE.scale = 1;
       WIDE.base = null;
+      WIDE.applied = null;
+      WIDE.tfString = '';
       WIDE.pc = null;
       WIDE.sp = null;
       WIDE.stage = null;
@@ -1091,6 +1131,8 @@
       WIDE.src = v.currentSrc;
       WIDE.prevCss = v.style.cssText || '';
       WIDE.base = null;
+      WIDE.applied = null;
+      WIDE.tfString = '';
       WIDE.scale = 1;
       WIDE.on = true;
       // 放开播放器容器的裁剪，放大的画面才能铺到整个可用区（超出可用区的部分由 Shorts 容器裁掉）
@@ -1173,18 +1215,50 @@
       setCapBottom(capBottomPct());
     }
 
-    // F11 全屏、窗口缩放都会改视口尺寸，必须立刻用新尺寸重排，否则画面会跑到看不见的地方
+    // F11 全屏、窗口缩放都会改视口尺寸。这里先把缩放摘掉再重排：
+    // 平台是拿元素的 rect 判断「当前是哪一条」的，带着放大的 transform 去重排，
+    // 它会按放大后的矩形算位置，把画面甩到下一条上（就是「视频被刷掉」）
     let wideViewTimer = 0;
     function onViewportChange() {
       if (!WIDE.on) return;
+      if (WIDE.stage && WIDE.stage.isConnected) WIDE.stage.style.transform = 'none';
+      WIDE.applied = null;
       clearTimeout(wideViewTimer);
-      wideViewTimer = setTimeout(function () { applyWideLayout(true); }, 80);
-      // 全屏切换有动画，结束后 YouTube 会再排一次版，补一枪
-      setTimeout(function () { if (WIDE.on) applyWideLayout(true); }, 420);
+      wideViewTimer = setTimeout(function () { if (WIDE.on) applyWideLayout(true); }, 260);
+      // 全屏切换有动画，结束后再补一枪
+      setTimeout(function () { if (WIDE.on) applyWideLayout(true); }, 700);
     }
     window.addEventListener('resize', onViewportChange, true);
     document.addEventListener('fullscreenchange', onViewportChange, true);
     document.addEventListener('webkitfullscreenchange', onViewportChange, true);
+
+    // 点播放器的全屏按钮时，全屏元素会被提到顶层渲染，祖先上的 transform 不再生效，
+    // 放大必然失效（画面会跳回原样）。这里先还原，退出全屏后按原倍数恢复。
+    let preFsWide = null;
+    document.addEventListener('fullscreenchange', function () {
+      if (document.fullscreenElement) {
+        if (WIDE.on) {
+          preFsWide = WIDE.scale || 1;
+          wideOff();
+        }
+        return;
+      }
+      if (preFsWide === null) return;
+      const scaleBack = preFsWide;
+      preFsWide = null;
+      if (!location.pathname.startsWith('/shorts')) return;
+      setTimeout(function () {
+        if (!wideOn()) return;
+        const range = document.getElementById('ytx-wide-range');
+        const val = document.getElementById('ytx-wide-val');
+        WIDE.scale = scaleBack;
+        if (range) range.value = String(scaleBack);
+        if (val) val.textContent = (Math.round(scaleBack * 100) / 100).toFixed(2).replace(/0+$/, '').replace(/\.$/, '') + '×';
+        applyWideLayout(true);
+        const b = document.getElementById('ytx-wide-btn');
+        if (b) b.dataset.on = '1';
+      }, 400);
+    }, true);
 
     window.__ytxShorts = {
       init: initShortsCaption,
