@@ -3,9 +3,9 @@
 // @name:zh-CN    🔒 YouTube 字幕锁 + 评论译
 // @name:en      YouTube Caption Lock + Comment Translator
 // @namespace    https://github.com/caimttth3-eng/DDUserScript
-// @version      2.5.6
-// @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容点「16:9」后可用底部滑条手动放大（1–2.6×，自动避开左侧导航和右侧评论区）；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
-// @description:en  On YouTube captions auto-open in your chosen language and won't jump around because of browser settings or a VPN; comments get translated with the original greyed out, Shorts captions can be dragged aside, and wide videos open at 16:9 with a slider to zoom manually (1-2.6x, fitted to the area left of the sidebar and right of the comment panel). On TikTok comments are translated too and the side panel stays on Comments. A floating button switches 9 languages or turns translation off.
+// @version      2.5.7
+// @description  YouTube 字幕自动开并锁定在你选的语言，不会因为浏览器设置和 VPN 乱跳翻译；评论区跟着翻、原文变灰对照着看，Shorts 字幕能拖到不挡画面的位置，横屏内容点「16:9」后可用底部滑条手动放大（1–2.6×，自动避开左侧导航和右侧评论区，进出全屏后仍然对准当前这条）；刷 TikTok 时评论区同样翻译，右侧面板锁在「评论」，滑到下一条不会跳去「猜你喜欢」；右下角按钮随时换 9 种语言或关掉翻译
+// @description:en  On YouTube captions auto-open in your chosen language and won't jump around because of browser settings or a VPN; comments get translated with the original greyed out, Shorts captions can be dragged aside, and wide videos open at 16:9 with a slider to zoom manually (1-2.6x, fitted to the area left of the sidebar and right of the comment panel, and it stays on the current clip after entering or leaving fullscreen). On TikTok comments are translated too and the side panel stays on Comments. A floating button switches 9 languages or turns translation off.
 // @author       caimttth3-eng
 // @license      MIT
 // @homepageURL  https://github.com/caimttth3-eng/DDUserScript
@@ -883,15 +883,28 @@
     /* ---- Shorts 手动 16:9 放大：横屏内容被硬填充成 9:16 时，点按钮按 16:9 完整显示 ---- */
     const WIDE = { on: false, video: null, prevCss: '', timer: 0, base: null, lastW: 0, lastH: 0, parent: null, next: null, src: '', scale: 1, pc: null, pcOverflow: '', sp: null, spCss: '', stage: null, stageCss: '' };
 
+    // 页面上同时挂着多个 reel（当前条 + 预加载条），必须挑视口里那一条，不能按自身面积挑
+    function viewScore(r) {
+      const W = window.innerWidth, H = window.innerHeight;
+      const ix = Math.max(0, Math.min(r.right, W) - Math.max(r.left, 0));
+      const iy = Math.max(0, Math.min(r.bottom, H) - Math.max(r.top, 0));
+      const cx = W / 2, cy = H / 2;
+      const covers = (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) ? 1 : 0;
+      return { vis: ix * iy, covers: covers };
+    }
+
     function currentShortsVideo() {
       const player = document.getElementById('shorts-player');
       if (!player) return null;
-      let best = null, bestArea = 0;
-      const vs = player.querySelectorAll('video');
-      for (const v of vs) {
+      let best = null, bestScore = -1;
+      for (const v of player.querySelectorAll('video')) {
         const r = v.getBoundingClientRect();
-        const area = r.width * r.height;
-        if (r.width > 0 && area > bestArea) { best = v; bestArea = area; }
+        if (r.width < 20 || r.height < 20) continue;
+        const s = viewScore(r);
+        let score = s.vis + s.covers * 1e9;
+        // 同一条里 inPlayer/预览双 video 时，正在播的那个优先
+        if (!v.paused) score += 1e8;
+        if (score > bestScore) { best = v; bestScore = score; }
       }
       return best;
     }
@@ -933,34 +946,57 @@
 
     // 真正承载画面的是播放器整块容器；YouTube 有两种 DOM：ytd-reel-video-renderer，或 .reel-video-in-sequence
     function currentReel() {
-      let best = null, bestArea = 0;
-      const consider = function (el) {
-        const r = el.getBoundingClientRect();
-        const a = r.width * r.height;
-        if (r.width > 50 && a > bestArea) { best = el; bestArea = a; }
-      };
       const sels = ['ytd-reel-video-renderer', '[class*="reel-video-in-sequence"]', '#short-video-container', '#shorts-player'];
+      // 最稳的一条：从当前视频往上找它所属的那一条
+      const v = currentShortsVideo();
+      if (v) {
+        for (const sel of sels) {
+          const el = v.closest(sel);
+          if (el) {
+            const r = el.getBoundingClientRect();
+            if (r.width > 50 && r.height > 50) return el;
+          }
+        }
+      }
       for (const sel of sels) {
         const list = document.querySelectorAll(sel);
-        for (const el of list) consider(el);
-        if (best) break;
+        let best = null, bestScore = -1;
+        for (const el of list) {
+          const r = el.getBoundingClientRect();
+          if (r.width < 50 || r.height < 50) continue;
+          const s = viewScore(r);
+          const score = s.vis + s.covers * 1e9;
+          if (score > bestScore) { best = el; bestScore = score; }
+        }
+        if (best && bestScore > 0) return best;
       }
-      return best;
+      return null;
     }
 
-    function applyWideLayout() {
+    function applyWideLayout(force) {
       if (!WIDE.on) return;
       const W = window.innerWidth, H = window.innerHeight;
       const area = shortsArea();
       const s = WIDE.scale || 1;
-      const stage = WIDE.stage || currentReel();
+      let stage = WIDE.stage;
+      if (!stage || !stage.isConnected) {
+        stage = WIDE.stage = currentReel();
+        WIDE.base = null;
+        WIDE.stageCss = stage ? (stage.getAttribute('style') || '') : '';
+        force = true;
+      }
       if (!stage) return;
-      WIDE.stage = stage;
-      // 缩放整个播放器（画面 + 平台浮层一起走），量一次真实尺寸再算
-      stage.style.transform = 'none';
-      const r = stage.getBoundingClientRect();
-      if (r.width > 20 && r.height > 20) {
-        WIDE.base = { l: r.left, t: r.top, w: r.width, h: r.height };
+      // 只在进全屏/窗口尺寸变化/换元素时重测，平时沿用缓存的基准尺寸：
+      // 每 800ms 把 transform 摘掉一次会让画面抖一下，全屏后更明显
+      if (force || WIDE.lastW !== W || WIDE.lastH !== H || !WIDE.base) {
+        WIDE.lastW = W; WIDE.lastH = H;
+        const keep = stage.style.transform;
+        stage.style.transform = 'none';
+        const r = stage.getBoundingClientRect();
+        stage.style.transform = keep;
+        if (r.width > 20 && r.height > 20) {
+          WIDE.base = { l: r.left, t: r.top, w: r.width, h: r.height };
+        }
       }
       const base = WIDE.base;
       if (!base) return;
@@ -1085,12 +1121,16 @@
         mask.id = 'ytx-wide-mask';
         document.body.appendChild(mask);
       }
-      applyWideLayout();
+      WIDE.path = location.pathname;
+      applyWideLayout(true);
       WIDE.timer = setInterval(function () {
-        if (!location.pathname.startsWith('/shorts')) { wideOff(); return; }
-        if (!WIDE.video || !WIDE.video.isConnected) { wideOff(); return; }
-        // 滑到下一条（换片源）时自动还原，下一条要再点一次
-        if (WIDE.video.currentSrc !== WIDE.src) { wideOff(); return; }
+        // 只有真的换到下一条（URL 变了）才自动还原；F11 全屏会重建播放器元素，不能当成换片
+        if (WIDE.path !== location.pathname) { wideOff(); return; }
+        // F11 全屏会重建播放器，元素被换掉就重新绑到新的那条上，不要退出放大
+        if (!WIDE.video || !WIDE.video.isConnected) {
+          const nv = currentShortsVideo();
+          if (nv) { WIDE.video = nv; WIDE.src = nv.currentSrc; }
+        }
         applyWideLayout();
       }, 800);
       log('16:9 放大：开');
@@ -1133,7 +1173,26 @@
       setCapBottom(capBottomPct());
     }
 
-    window.__ytxShorts = { init: initShortsCaption, down: capPointerDown, off: wideOff };
+    // F11 全屏、窗口缩放都会改视口尺寸，必须立刻用新尺寸重排，否则画面会跑到看不见的地方
+    let wideViewTimer = 0;
+    function onViewportChange() {
+      if (!WIDE.on) return;
+      clearTimeout(wideViewTimer);
+      wideViewTimer = setTimeout(function () { applyWideLayout(true); }, 80);
+      // 全屏切换有动画，结束后 YouTube 会再排一次版，补一枪
+      setTimeout(function () { if (WIDE.on) applyWideLayout(true); }, 420);
+    }
+    window.addEventListener('resize', onViewportChange, true);
+    document.addEventListener('fullscreenchange', onViewportChange, true);
+    document.addEventListener('webkitfullscreenchange', onViewportChange, true);
+
+    window.__ytxShorts = {
+      init: initShortsCaption,
+      down: capPointerDown,
+      off: wideOff,
+      // 放大状态还该不该保留：URL 里没换视频就保留（F11 全屏会误触发导航事件）
+      keep: function () { return WIDE.on && WIDE.path === location.pathname; }
+    };
     document.addEventListener('pointerdown', capPointerDown, true);
     setInterval(initShortsCaption, 1500);
   }
@@ -1165,6 +1224,7 @@
     // 切到下一条 Shorts 时 URL 会变，借此退出 16:9 模式，避免沿用旧视频的定位
     document.addEventListener('yt-navigate-finish', () => setTimeout(() => {
       if (!window.__ytxShorts) return;
+      if (window.__ytxShorts.keep()) { window.__ytxShorts.init(); return; }
       window.__ytxShorts.off();
       window.__ytxShorts.init();
     }, 500), true);
